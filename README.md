@@ -16,7 +16,7 @@
 - Hướng dẫn khởi chạy Database, Backend, Sandbox & Frontend: [`docs/README_RUN.md`](docs/README_RUN.md)
 - Quy tắc làm việc cho AI Agent & Phân quyền 3 tầng: [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`docs/permissions.md`](docs/permissions.md)
 - Hợp đồng API công bố điểm (`POST /v1/labs/{labId}/publish`): [`docs/contract/publish-lab.md`](docs/contract/publish-lab.md)
-- Nhật ký cộng tác với AI (`A01`–`A19`): [`AI-LOG.md`](AI-LOG.md)
+- Nhật ký cộng tác với AI (`A01`–`A21`): [`AI-LOG.md`](AI-LOG.md)
 
 ---
 
