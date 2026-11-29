@@ -9,7 +9,7 @@
 ## 1. Địa chỉ Triển khai & Tài khoản Kiểm thử (5 tài khoản chuẩn Rubric)
 
 - **Deployment URL:** <https://leetkob.duckdns.org> *(HTTPS Let's Encrypt qua Caddy trên AWS Lightsail; kiểm tra phiên bản tại <https://leetkob.duckdns.org/v1/version>)*
-- **Screen Recording (≤ 5 phút):** *(điền link video quay luồng Criterion 1 trên <https://leetkob.duckdns.org> trước khi gắn tag `pa3`)*
+- **Screen Recording (≤ 5 phút):** <https://drive.google.com/file/d/1_onfFSmeJupkGEZkG7syu779zomE7_s-/view?usp=sharing> *(02:31 — quay trọn luồng Criterion 1 trên <https://leetkob.duckdns.org>)*
 - **CI Run cho tag `pa3` (bao gồm `sandbox-tests`):** *(điền link GitHub Actions run của tag `pa3`)*
 
 Tất cả 5 tài khoản dưới đây được khởi tạo tự động bởi `DemoAccountSeeder` và chỉ chứa dữ liệu mẫu (hạn mức chi tiêu LLM mỗi lab được khóa cứng bởi guardrail `G4`):
