@@ -117,7 +117,7 @@ jobs:
   # JOB 3: DEPLOY LÊN AWS LIGHTSAIL VPS VIA SCP + SSH
   # ========================================================
   deploy-vps:
-    name: Deploy to AWS Lightsail VPS
+    name: Deploy to VPS
     needs: [build-and-push]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -187,13 +187,27 @@ jobs:
             docker image prune -f
 
             # 7. Chờ API khởi động và kiểm tra /v1/version xuyên qua cả Gateway lẫn API
-            echo "[CD] Waiting for LeeTKOB API & Gateway..."
+            CADDY_DOMAIN=$(grep '^CADDY_DOMAIN=' .env | cut -d'=' -f2- | tr -d '\r' || true)
+            CADDY_HOST=$(echo "$CADDY_DOMAIN" | sed 's|^https\?://||; s|/.*||')
+            echo "[CD] Waiting for LeeTKOB API & Gateway (CADDY_DOMAIN=${CADDY_DOMAIN:-:80})..."
             for i in $(seq 1 20); do
-              if curl -fsSLk http://127.0.0.1/v1/version; then
-                echo ""
-                echo "[CD] Gateway -> API health probe PASSED!"
-                docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
-                exit 0
+              if [ -z "$CADDY_HOST" ] || [ "$CADDY_HOST" = ":80" ]; then
+                if curl -fsS http://127.0.0.1/v1/version; then
+                  echo ""
+                  echo "[CD] Gateway -> API health probe PASSED!"
+                  docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+                  exit 0
+                fi
+              else
+                if curl -fsSLk \
+                  --resolve "${CADDY_HOST}:443:127.0.0.1" \
+                  --resolve "${CADDY_HOST}:80:127.0.0.1" \
+                  "https://${CADDY_HOST}/v1/version"; then
+                  echo ""
+                  echo "[CD] HTTPS Gateway (${CADDY_HOST}) -> API health probe PASSED!"
+                  docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+                  exit 0
+                fi
               fi
               sleep 3
             done

@@ -238,3 +238,20 @@
   - Đồng bộ lại bằng chứng Tiêu chí 2 trong `SELF_ASSESSMENT_REPORT.md` sau khi cả [PR #28](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/pull/28) (đọc tổng trang nhớ 1 GiB ở `m4_memory_oom.cpp`, kiểm tra `__has_include` ở `m9_no_secrets.cpp`, giới hạn `413` 512 KB) lẫn job `sandbox-tests` đều đã hoàn tất.
 - **Rejected (Đã từ chối):**
   - Từ chối gộp `-DincludeTags=sandbox` vào lệnh `npm test` mặc định, vì Rubric mục *What we run when marking #2* nêu rõ giảng viên chạy các lệnh kiểm tra trong `README.md` bên trong một container cắt mạng không có Docker daemon.
+
+---
+
+## A21 — Triển khai Công khai HTTPS trên AWS Lightsail & Đường ống CD Tự động (`ops/pa3-deploy-release`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Các vấn đề thực tế phát hiện trong quá trình đóng gói Docker và chạy CD lên VPS thật):**
+  1. **Health probe giả fail trên Caddy Auto-HTTPS:** Ở lần chạy `Deploy Production` đầu tiên lên AWS Lightsail (4GB RAM, `CADDY_DOMAIN=leetkob.duckdns.org`), cả 5 container (`leetkob-gateway`, `leetkob-frontend`, `leetkob-api`, `leetkob-worker`, `leetkob-postgres`) đều khởi động khỏe và Caddy tự cấp xong chứng chỉ Let's Encrypt hợp lệ chỉ trong 6 giây (`certificate obtained successfully`). Tuy nhiên bước probe cuối `curl -fsSLk http://127.0.0.1/v1/version` gửi `Host: 127.0.0.1` không khớp site block HTTPS `leetkob.duckdns.org` nên vòng lặp 20 lần báo đỏ sau 60 giây.
+  2. **Ràng buộc fail-closed của `application.yml` & Reverse Proxy Headers:** `application.yml` khai báo `${CORS_ALLOWED_ORIGINS}`, `${LEETKOB_SANDBOX_ENABLED}`, `${SANDBOX_IMAGE}` không có giá trị mặc định, đồng thời thiếu `server.forward-headers-strategy: framework` để Spring Boot nhận diện `X-Forwarded-Proto: https` từ Caddy cho cookie `Secure`.
+  3. **Xung đột cache Buildx & phân tách quyền giữa `api` và `worker`:** Nếu không đặt `scope` riêng cho 3 bước `docker/build-push-action` (`backend`, `frontend`, `sandbox`), cache GitHub Actions sẽ ghi đè lẫn nhau; ngoài ra cần tách tuyệt đối quyền Docker socket (`api` chạy non-root `10001` với `LEETKOB_SANDBOX_ENABLED=false`, chỉ `worker` mount `/var/run/docker.sock` với `LEETKOB_SANDBOX_ENABLED=true`).
+- **Changed (Quyết định triển khai & khắc phục):**
+  - **Đóng gói & Điều phối (`backend/Dockerfile`, `frontend/Dockerfile`, `deploy/caddy/Caddyfile`, `docker-compose.prod.yml`):** Bật `server.forward-headers-strategy: framework` trong `application.yml`, thêm `sed -i 's/\r$//' ./gradlew` chống lỗi CRLF, cấu hình Caddy 2 Auto-HTTPS tắt nén và buffering riêng cho SSE (`/v1/submissions/*/events` với `flush_interval -1`), thêm `.dockerignore` cho `backend/` và `frontend/`, và điều phối 5 container tách biệt tài nguyên trên Lightsail 4GB RAM.
+  - **Đường ống CD (`.github/workflows/deploy.yml`):** Chạy đủ 6 cổng kiểm tra (Backend `npm run check` + `sandbox-tests` `M1–M9` + Frontend `npm run build`) → Build & push 3 images lên GHCR với `scope` cache riêng → SCP `docker-compose.prod.yml` & `Caddyfile` sang VPS → ghim `IMAGE_TAG=${{ github.sha }}` và metadata `/v1/version` → `caddy validate && caddy reload` → sửa health probe dùng `curl --resolve "${CADDY_HOST}:443:127.0.0.1" "https://${CADDY_HOST}/v1/version"` khi có domain thật.
+  - Cập nhật URL triển khai công khai `https://leetkob.duckdns.org` vào `PA3.md` và `SELF_ASSESSMENT_REPORT.md`.
+- **Rejected (Đã từ chối):**
+  - Từ chối dùng Nginx + Certbot cài tay trên host VPS vì dễ phát sinh lỗi lệch volume `/etc/letsencrypt` và thêm bước gia hạn thủ công; chọn Caddy 2 Auto-HTTPS để giảm thành phần vận hành.
+  - Từ chối đưa `leetkob-sandbox` vào danh sách `services:` chạy thường trực 24/7 trong `docker-compose.prod.yml` — chỉ `docker pull` sẵn khuôn image trên VPS để `DockerSandboxRunner` tạo container tạm `--rm` cô lập cho từng bài nộp.
