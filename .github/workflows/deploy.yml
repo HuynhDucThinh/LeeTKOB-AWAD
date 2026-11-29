@@ -1,0 +1,203 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [main]
+    tags: ['pa*']
+  workflow_dispatch:
+    inputs:
+      deploy_tag:
+        description: 'Release tag hiển thị ở /v1/version (VD: pa3, pa4, pa5)'
+        required: false
+        default: 'pa3'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  # ========================================================
+  # JOB 1: VERIFY ALL QUALITY GATES (Backend + Sandbox + Frontend)
+  # ========================================================
+  verify-release:
+    name: Verify Release Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: backend/build.gradle.kts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Backend Full Check (sec:scan, lint, format, typecheck, test)
+        run: npm run check
+      - name: Sandbox Security Tests (M1-M9)
+        run: |
+          docker build -t leetkob-sandbox:latest ./sandbox
+          ./backend/gradlew -p backend --no-daemon test -DincludeTags=sandbox
+      - name: Frontend Production Build Check
+        working-directory: frontend
+        run: npm ci && npm run build
+
+  # ========================================================
+  # JOB 2: BUILD & PUSH 3 DOCKER IMAGES LÊN GHCR
+  # ========================================================
+  build-and-push:
+    name: Build & Push Images (Backend, Frontend, Sandbox)
+    needs: [verify-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lowercase Registry Owner
+        id: meta
+        run: echo "registry=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Push Backend (API + Worker)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.registry }}/leetkob-backend:latest
+            ${{ steps.meta.outputs.registry }}/leetkob-backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build & Push Frontend SPA
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.registry }}/leetkob-frontend:latest
+            ${{ steps.meta.outputs.registry }}/leetkob-frontend:${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Build & Push C++ Sandbox (M1-M9)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./sandbox
+          file: ./sandbox/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.registry }}/leetkob-sandbox:latest
+            ${{ steps.meta.outputs.registry }}/leetkob-sandbox:${{ github.sha }}
+          cache-from: type=gha,scope=sandbox
+          cache-to: type=gha,mode=max,scope=sandbox
+
+  # ========================================================
+  # JOB 3: DEPLOY LÊN AWS LIGHTSAIL VPS VIA SCP + SSH
+  # ========================================================
+  deploy-vps:
+    name: Deploy to AWS Lightsail VPS
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Copy Compose & Caddyfile to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          source: "docker-compose.prod.yml,deploy/caddy/Caddyfile"
+          target: "~/leetkob"
+          strip_components: 0
+
+      - name: Pull Images, Recreate Stack & Health Probe
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          IMAGE_TAG: ${{ github.sha }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.deploy_tag || 'pa3' }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: GHCR_USERNAME,GHCR_READ_TOKEN,IMAGE_TAG,RELEASE_TAG
+          script: |
+            set -euo pipefail
+            cd ~/leetkob
+
+            # 1. Đăng nhập GHCR an toàn qua biến môi trường (nếu package ở chế độ private)
+            if [ -n "${GHCR_READ_TOKEN:-}" ]; then
+              echo "$GHCR_READ_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+            fi
+
+            # 2. Ghim đúng IMAGE_TAG theo commit SHA & cập nhật metadata cho GET /v1/version
+            SHORT_SHA=$(echo "$IMAGE_TAG" | cut -c1-7)
+            DEPLOY_TIME=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+
+            sed -i '/^IMAGE_TAG=/d; /^LEETKOB_VERSION_COMMIT=/d; /^LEETKOB_VERSION_TAG=/d; /^LEETKOB_VERSION_DEPLOYED_AT=/d' .env
+            {
+              echo "IMAGE_TAG=${IMAGE_TAG}"
+              echo "LEETKOB_VERSION_COMMIT=${SHORT_SHA}"
+              echo "LEETKOB_VERSION_TAG=${RELEASE_TAG}"
+              echo "LEETKOB_VERSION_DEPLOYED_AT=${DEPLOY_TIME}"
+            } >> .env
+
+            # 3. Kéo đúng bản image theo commit SHA (Backend, Frontend & C++ Sandbox)
+            docker compose -f docker-compose.prod.yml pull
+            IMAGE_REGISTRY=$(grep '^IMAGE_REGISTRY=' .env | cut -d'=' -f2-)
+            docker pull "${IMAGE_REGISTRY}/leetkob-sandbox:${IMAGE_TAG}"
+
+            # 4. Khởi động/tái tạo container (giữ nguyên dữ liệu PostgreSQL & chứng chỉ Caddy)
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+            # 5. Kiểm tra cú pháp và reload nóng Caddy để Caddyfile mới có hiệu lực ngay lập tức
+            docker exec leetkob-gateway caddy validate --config /etc/caddy/Caddyfile
+            docker exec leetkob-gateway caddy reload --config /etc/caddy/Caddyfile
+
+            # 6. Dọn dangling images cũ
+            docker image prune -f
+
+            # 7. Chờ API khởi động và kiểm tra /v1/version xuyên qua cả Gateway lẫn API
+            echo "[CD] Waiting for LeeTKOB API & Gateway..."
+            for i in $(seq 1 20); do
+              if curl -fsSLk http://127.0.0.1/v1/version; then
+                echo ""
+                echo "[CD] Gateway -> API health probe PASSED!"
+                docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+                exit 0
+              fi
+              sleep 3
+            done
+
+            echo "[CD Error] Gateway / Backend health probe failed!"
+            docker compose -f docker-compose.prod.yml logs --tail=60 leetkob-gateway leetkob-api
+            exit 1
