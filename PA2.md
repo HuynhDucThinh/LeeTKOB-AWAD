@@ -7,7 +7,7 @@
 - **Lê Trung Thành Đạt** (`23120228`)
 
 **Hạn nộp:** Thứ Tư, 11/11/2026, 22:00 (Asia/Ho_Chi_Minh)  
-**Điểm tự đánh giá đề xuất:** **100 / 100** (được giải trình chi tiết theo từng tiêu chí trong [`SELF_ASSESSMENT_REPORT.md`](SELF_ASSESSMENT_REPORT.md)).
+**Điểm tự đánh giá đề xuất ở `PA#2`:** **100 / 100** *(được giải trình chi tiết theo từng tiêu chí trong `SELF_ASSESSMENT_REPORT.md` tại tag [`pa2`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/blob/pa2/SELF_ASSESSMENT_REPORT.md)).*
 
 ---
 
