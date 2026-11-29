@@ -4,6 +4,10 @@
 !.env.example
 backend/.env
 backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
 
 # Dữ liệu SQLite / H2 cục bộ
 data/
@@ -13,15 +17,20 @@ data/
 *.mv.db
 *.trace.db
 
-# Thư mục build của Maven / Java & Node
+# Thư mục build của Gradle / Java & Node
+backend/.gradle/
+backend/build/
 backend/target/
-backend/.mvn/timing.properties
 backend/hs_err_pid*
 node_modules/
+frontend/node_modules/
+frontend/dist/
+tmp-out/
 npm-debug.log*
 *.class
 *.log
 *.jar
+!backend/gradle/wrapper/gradle-wrapper.jar
 
 # IDE & Hệ điều hành
 .idea/
@@ -30,13 +39,10 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Tài liệu bài giảng tham khảo cục bộ (không thuộc mã nguồn nộp bài)
+# Tài liệu bài giảng & ghi chú cá nhân cục bộ (không thuộc mã nguồn nộp bài)
 docs/*Copy*.md
 docs/*brief*.md
 docs/*rubric*.md
 docs/PA#2*
-docs/leetkob-awad-2026-main/
-docs/LeeTKOB-main/
-
-# Giữ lại thư mục tài liệu cá nhân (không ignore)
-!Personal_doc/
+docs/PA#3*
+Personal_doc/
