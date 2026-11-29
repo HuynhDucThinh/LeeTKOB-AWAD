@@ -1,6 +1,7 @@
 server:
   address: ${SERVER_HOST}
   port: ${SERVER_PORT}
+  forward-headers-strategy: framework
 
 spring:
   application:

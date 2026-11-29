@@ -109,7 +109,6 @@ export function DashboardLayout() {
             </span>
             <span className="min-w-0 flex-1">
               <strong className="block truncate text-sm text-slate-900">{user.displayName}</strong>
-              <small className="font-mono text-[10px] text-slate-400">{user.id}</small>
             </span>
             <button
               onClick={() => {

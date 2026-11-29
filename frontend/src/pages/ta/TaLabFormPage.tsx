@@ -6,6 +6,9 @@ import { classService } from '@/services/classService'
 import { useAuthStore } from '@/stores/authStore'
 import type { CreateLabPayload, LabConstraint, LabTestCase } from '@/types/lab'
 import type { ClassRoom } from '@/types/admin'
+import type { ProblemDetail } from '@/types/problem'
+import { ProblemBanner } from '@/components/common/ProblemBanner'
+import { getApiErrorMessage, getProblemDetail } from '@/lib/apiError'
 
 const emptyTest = (): Omit<LabTestCase, 'id'> => ({
   name: 'Sample test',
@@ -39,6 +42,7 @@ export function TaLabFormPage() {
   ])
   const [saving, setSaving] = useState(false)
   const [published, setPublished] = useState(false)
+  const [problem, setProblem] = useState<ProblemDetail | null>(null)
 
   useEffect(() => {
     if (!user) return
@@ -70,6 +74,7 @@ export function TaLabFormPage() {
   const save = async () => {
     if (!title.trim() || tests.length === 0 || !allConstraintsValid || !user?.classIds.includes(classId)) return
     setSaving(true)
+    setProblem(null)
     const payload: CreateLabPayload = {
       classId,
       title: title.trim(),
@@ -86,6 +91,9 @@ export function TaLabFormPage() {
     try {
       const saved = await labService.save(payload, labId ? Number(labId) : undefined)
       navigate(`/ta/labs/${saved.id}`)
+    } catch (err: unknown) {
+      const parsed = getProblemDetail(err)
+      setProblem({ ...parsed, detail: getApiErrorMessage(err) })
     } finally {
       setSaving(false)
     }
@@ -109,6 +117,7 @@ export function TaLabFormPage() {
     <div className="mx-auto max-w-4xl">
       <div className="page-header"><div><p className="eyebrow">Lab configuration</p><h1>{labId ? 'Edit lab' : 'Create a new lab'}</h1><p>Define the problem, Docker C++ sandbox tests, and syntax/semantic review constraints.</p></div><button onClick={() => navigate(`/ta/labs${classId ? `?classId=${classId}` : ''}`)} className="secondary-button">Cancel</button></div>
       {published && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800"><strong className="block">Published lab · read-only configuration</strong><span className="mt-1 block">Published labs cannot be edited. You can still inspect all tests and constraints here.</span></div>}
+      {problem && <div className="mb-4"><ProblemBanner problem={problem} /></div>}
       <fieldset disabled={published} className="space-y-4 disabled:opacity-75">
         <Section number="01" title="Basic information" detail="Class ownership, deadline and per-lab LLM budget (G4).">
           <div className="grid gap-3 md:grid-cols-2"><label className="field-label">Class<select className="input mt-1.5" value={classId} onChange={(event) => setClassId(Number(event.target.value))}>{classes.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name}</option>)}</select></label><label className="field-label">Lab title<input className="input mt-1.5" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Lab 03: Merge Sort" /></label><label className="field-label">Deadline<input className="input mt-1.5" type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label><label className="field-label">LLM cost cap (USD)<input className="input mt-1.5" type="number" min="0" step="0.01" value={costCapUsd} onChange={(event) => setCostCapUsd(Number(event.target.value))} /></label></div>
