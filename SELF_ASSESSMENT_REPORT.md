@@ -37,5 +37,5 @@
 
 ## 3. Những gì Nhóm chưa hoàn thiện triệt để / Lưu ý trước khi đóng gói Tag `pa3` (What We Did Not Manage)
 
-1. **Điền link CI run của tag `pa3` & video ≤ 5 phút vào `PA3.md` (Tiêu chí 1):** Hệ thống đã triển khai công khai qua HTTPS tại <https://leetkob.duckdns.org> (AWS Lightsail 4GB RAM, tách riêng `api`, `worker`, `postgres`, `frontend`, `caddy` Auto-HTTPS); chỉ còn quay video màn hình ≤ 5 phút và gắn link CI run của tag `pa3` vào [`PA3.md`](PA3.md) trước khi nộp.
+1. **Điền link CI run của tag `pa3` vào `PA3.md` (Tiêu chí 1):** Hệ thống đã triển khai công khai qua HTTPS tại <https://leetkob.duckdns.org> (AWS Lightsail 4GB RAM, tách riêng `api`, `worker`, `postgres`, `frontend`, `caddy` Auto-HTTPS) kèm video minh họa 02:31 trong [`PA3.md`](PA3.md); chỉ còn gắn link CI run của tag `pa3` ngay sau khi đẩy tag.
 2. **Kỷ luật tách commit đơn lẻ theo từng phần nhỏ (Tiêu chí 7):** Ở một số PR phần Checker/Eval, nhiều hạng mục liên quan được kiểm chứng chung trước khi commit thay vì tách riêng từng commit nhỏ theo đúng 1 phần duy nhất ngay từ đầu.
