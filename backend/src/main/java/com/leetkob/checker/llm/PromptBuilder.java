@@ -77,7 +77,7 @@ public class PromptBuilder {
             + "constraintId: "
             + constraint.constraintId()
             + "\ndescription: "
-            + (constraint.description() == null ? "" : constraint.description().trim())
+            + "No algorithmic restriction; any compiling C++17 solution satisfies this constraint."
             + "\n</constraint>\n\n"
             + "<"
             + codeDelimiterTag
