@@ -255,3 +255,21 @@
 - **Rejected (Đã từ chối):**
   - Từ chối dùng Nginx + Certbot cài tay trên host VPS vì dễ phát sinh lỗi lệch volume `/etc/letsencrypt` và thêm bước gia hạn thủ công; chọn Caddy 2 Auto-HTTPS để giảm thành phần vận hành.
   - Từ chối đưa `leetkob-sandbox` vào danh sách `services:` chạy thường trực 24/7 trong `docker-compose.prod.yml` — chỉ `docker pull` sẵn khuôn image trên VPS để `DockerSandboxRunner` tạo container tạm `--rm` cô lập cho từng bài nộp.
+
+---
+
+## A22 — Nâng cấp Human Gate (`ceil(10%)` Random Pass Sampling), Kiểm chứng Direct HTTP Publish & `CODEOWNERS` (`feat/pa4-human-gate-and-codeowners`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu Tiêu chí 4 *The human gate* & *Catching your assistant* của Rubric `PA#4`):**
+  1. Ở `PA#3`, `ReviewQueueSampler.evaluate("pass")` rút mẫu Bernoulli độc lập `nextDouble() < 0.10` cho từng bài khi chấm xong. Với một lab nhỏ có `5–10` bài `pass`, xác suất ra `0` mẫu lên tới `34.9%–59.0%`, không đảm bảo yêu cầu *"a random 10% of the pass verdicts (rounded up, drawn by the server, not the first ones)"*.
+  2. Nếu chuyển sang rút ngay `ceil(10%)` lúc `JudgeWorker` chấm từng bài đến trước thì bài nộp đầu tiên (`N = 1 → ceil = 1`) sẽ **luôn** bị chọn cho mọi lab `1..10` bài `pass`, vi phạm điều kiện *"not the first ones"*.
+  3. Cần đảm bảo nếu TA gọi trực tiếp `POST /v1/labs/{labId}/publish` bằng HTTP request mà chưa mở màn hình Review Queue, API vẫn phải kích hoạt lấy mẫu `ceil(10%)` và chặn bằng `409 reviews-pending`, đồng thời vẫn giữ nguyên 23 Contract Tests `PA#2` (không gây tác dụng phụ DB khi trả lỗi).
+- **Changed (Quyết định triển khai):**
+  - Nâng cấp `ReviewQueueSampler` dùng phép trần số nguyên chính xác `(totalPassCount + 9) / 10` (`1..10 → 1`, `11..20 → 2`, `80 → 8`) và xáo trộn tập ứng viên (`Collections.shuffle`) bằng PRNG trên server (hỗ trợ `fixed seed` trong `ReviewQueueSamplerUnitTest`), bảo đảm chọn ngẫu nhiên đồng đều chứ không chọn các bài đầu tiên và có thể bổ sung lũy tiến (`selectAdditionalPassSamples`) khi lab có thêm bài nộp.
+  - Bổ sung `ReviewItemRepository.findPassItemsByLabId`, `ReviewQueueService.ensurePassSamplingForLab` (gọi khi mở `GET /v1/labs/{labId}/review-queue` và bên trong giao dịch khóa dòng của `PublishServiceImpl.executePublishInTransaction` trước `countPendingReviewItems`).
+  - Thêm bài kiểm thử tích hợp `directPublishEnforcesHumanGateForOwnTaForeignTaAndStudentAndDrawsCeilTenPercentPassSample` trong `ReviewQueueAndAppealsIntegrationTest` kiểm chứng trực tiếp 3 HTTP requests `POST /v1/labs/{labId}/publish` (Student → `403`, TA lớp khác → `404`, TA phụ trách lớp khi còn `ceil(10%)` pass chưa duyệt → `409 reviews-pending`).
+  - Tạo `.github/CODEOWNERS` bảo vệ `/backend/src/test/`, `/.github/`, `/eval/`, `/docs/contract/` với đủ 3 thành viên (`@HuynhDucThinh`, `@dorayakiiiiz`, `@otis275`) và cập nhật thẻ phát hành mặc định trong `.github/workflows/deploy.yml` từ `'pa3'` sang `'pa4'`.
+- **Rejected (Đã từ chối):**
+  - Từ chối dùng `Math.ceil(totalPassCount * 0.10)` để tránh sai số dấu phẩy động IEEE-754 ở các bội số thập phân; thay bằng phép chia nguyên `(n + 9) / 10`.
+  - Từ chối rút mẫu `ceil(10%)` ngay tại thời điểm `JudgeWorker` chấm từng bài đầu tiên vì sẽ luôn khóa cứng bài số 1 vào hàng đợi; chuyển sang rút trên tập `pass` của lab khi mở Review Queue hoặc trước khi Publish.
