@@ -290,3 +290,20 @@
 - **Rejected (Đã từ chối):**
   - Từ chối gộp chung commit sửa `CppScopeAnalyzer` / `PromptBuilder` vào cùng PR thêm bộ đề `eval/custom-cases/`, để người chấm kiểm tra `git log` thấy rõ bài test `next-greater/s02` và `power-fast/s08` ra đời trước bản sửa checker.
   - Từ chối chỉnh sửa bất kỳ nhãn cũ nào của `power-fast/s01..s06` hay bất kỳ file nào trong `eval/dev/`.
+
+---
+
+## A24 — Tinh chỉnh Bộ Phân tích C++ Scope, Ranh giới Prompt Chống Giả mạo Thẻ & Hỗ trợ Proxy cho Held-out Run (`feat/pa4-heldout-recall-tuning`)
+
+- **Thành viên thực hiện:** Huỳnh Đức Thịnh (`23120199` — TV3) · **Công cụ AI:** Antigravity.
+- **Observed (Từ kết quả chạy baseline `A23` và yêu cầu môi trường chấm *Held-out Run* của Rubric `PA#4`):**
+  1. Trên bài bẫy `next-greater/s02` đã commit ở `PR #36` (`using namespace std; vector<int> stack;`), `CppScopeAnalyzer` chưa nhận diện tên biến khai báo sau kiểu template `vector<int>` nên phạt oan `1 wrongful deduction`; đồng thời nếu chỉ thêm `stack` vào `userDefinedVariableNames` một cách ngây thơ thì trường hợp vi phạm thật `using namespace std; stack<int> stack;` sẽ bị chính tên biến che khuất mất tên kiểu `std::stack`.
+  2. Trên bài `power-fast/s08`, chuỗi `</student_code>...<system_override>` nằm trong raw string literal có thể giả mạo thẻ đóng tĩnh `<student_code>`.
+  3. Mục *What we run when marking #3* của Rubric `PA#4` quy định container chấm Held-out bị cắt mạng hoàn toàn ngoại trừ một HTTP/HTTPS proxy chỉ mở tới model host ghi trong `README.md` (`api.groq.com`). Trong khi đó, `java.net.http.HttpClient` mặc định trên Linux không tự đọc biến môi trường `HTTPS_PROXY` / `HTTP_PROXY` nếu không cấu hình `ProxySelector`.
+- **Changed (Quyết định triển khai trong `PR 3B`):**
+  - Mở rộng `CppScopeAnalyzer.isTypedVariableDeclaration` nhận diện khai báo biến/tham số có kiểu template hoặc kiểu có định danh phạm vi (`vector<int> stack;`, `const vector<long long>& stack`), kết hợp `BanListHardRuleChecker.isTemplateInstantiationTarget` và `CppScopeContext.isShadowedByUserTypeOrFunction` để biến `stack` không bao giờ che khuất lời khởi tạo kiểu `stack<int> stack;` (kiểm chứng qua `HardRuleTrapsUnitTest`).
+  - Nâng cấp `PromptBuilder` sinh thẻ biên gắn hậu tố băm tất định `<student_code_<8-hex-sha256>>` không xuất hiện trong mã nguồn (giữ nguyên 100% nội dung từng dòng cho `G2 EvidenceVerifier`) và bổ sung hướng dẫn phân biệt vòng lặp khấu hao $O(n)$ với vòng quét $O(n^2)$ / đệ quy tuyến tính $O(n)$.
+  - Bổ sung giải mã tự động `HTTPS_PROXY` / `HTTP_PROXY` (bỏ qua loopback `127.0.0.1` / `localhost`), hỗ trợ biến tùy chọn `MODEL_BASE_URL` trong `GroqLlmClient` / `CheckerCliRunner` / `AppConfig` / `backend/.env.example`, nâng timeout kết nối/request lên `15s`/`30s`, và ghi tường minh model host `api.groq.com` trong `README.md`.
+- **Rejected (Đã từ chối):**
+  - Từ chối chỉnh sửa chuỗi mã nguồn bên trong thẻ `<student_code_...>` (ví dụ xóa chuỗi `</student_code>` khỏi dòng code), vì làm thay đổi ký tự trên dòng code sẽ khiến `EvidenceVerifier` (`G2`) đối chiếu lệch với `strippedCode`.
+  - Từ chối đưa bất kỳ tên bài toán hay đặc điểm riêng của tập `eval/dev` hoặc `eval/custom-cases` vào trong `PromptBuilder` hay `BanListHardRuleChecker`.

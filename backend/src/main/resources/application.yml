@@ -39,6 +39,7 @@ leetkob:
     model-provider: ${MODEL_PROVIDER:groq}
     model-name: ${MODEL_NAME:openai/gpt-oss-120b}
     model-api-key: ${MODEL_API_KEY:}
+    model-base-url: ${MODEL_BASE_URL:}
   sandbox:
     enabled: ${LEETKOB_SANDBOX_ENABLED}
     image: ${SANDBOX_IMAGE}

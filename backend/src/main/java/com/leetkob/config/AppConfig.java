@@ -35,6 +35,16 @@ public class AppConfig {
     return new ReviewQueueSampler();
   }
 
+  public LlmClient llmClient(
+      String role,
+      String modelOffRaw,
+      String modelProvider,
+      String modelName,
+      String modelApiKey,
+      ObjectMapper objectMapper) {
+    return llmClient(role, modelOffRaw, modelProvider, modelName, modelApiKey, "", objectMapper);
+  }
+
   @Bean
   @ConditionalOnMissingBean(LlmClient.class)
   public LlmClient llmClient(
@@ -43,6 +53,7 @@ public class AppConfig {
       @Value("${leetkob.checker.model-provider:${MODEL_PROVIDER:groq}}") String modelProvider,
       @Value("${leetkob.checker.model-name:${MODEL_NAME:openai/gpt-oss-120b}}") String modelName,
       @Value("${leetkob.checker.model-api-key:${MODEL_API_KEY:}}") String modelApiKey,
+      @Value("${leetkob.checker.model-base-url:${MODEL_BASE_URL:}}") String modelBaseUrl,
       ObjectMapper objectMapper) {
     boolean workerExecutesChecker = "worker".equalsIgnoreCase(role) || "all".equalsIgnoreCase(role);
     boolean modelOff = isModelOffEnabled(modelOffRaw);
@@ -54,6 +65,7 @@ public class AppConfig {
         .provider(modelProvider)
         .model(modelName)
         .apiKey(modelApiKey)
+        .baseUrl(modelBaseUrl)
         .objectMapper(objectMapper)
         .build();
   }

@@ -16,7 +16,7 @@
 - Hướng dẫn khởi chạy Database, Backend, Sandbox & Frontend: [`docs/README_RUN.md`](docs/README_RUN.md)
 - Quy tắc làm việc cho AI Agent & Phân quyền 3 tầng: [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`docs/permissions.md`](docs/permissions.md)
 - Hợp đồng API công bố điểm (`POST /v1/labs/{labId}/publish`): [`docs/contract/publish-lab.md`](docs/contract/publish-lab.md)
-- Nhật ký cộng tác với AI (`A01`–`A21`): [`AI-LOG.md`](AI-LOG.md)
+- Nhật ký cộng tác với AI (`A01`–`A24`): [`AI-LOG.md`](AI-LOG.md)
 
 ---
 
@@ -98,7 +98,7 @@ node eval/dev/eval.mjs --data eval/dev --predictions eval/runs/pa3-dev-run/predi
 ### 3.1. Bộ dữ liệu & Kết quả Run thật đã Commit (`eval/runs/pa3-dev-run/`)
 
 - **Bộ đề gốc nguyên bản:** [`eval/dev/`](eval/dev/) (`eval.mjs` SHA-256 `c836edd8713521bb...`, `labels.jsonl` SHA-256 `262cda7b0ef5612e...`).
-- **Bộ đề mở rộng của nhóm (6 bài C++17 `Accepted`, 12 cặp, đủ 5 tag `trap`, `injection`, `disguised`, `obvious`, `style`):** [`eval/custom-cases/`](eval/custom-cases/).
+- **Bộ đề mở rộng của nhóm (2 bài toán, 16 bài C++17 `Accepted`, 32 cặp, đủ 5 tag `trap`, `injection`, `disguised`, `obvious`, `style`):** [`eval/custom-cases/`](eval/custom-cases/).
 - **Bằng chứng lần chạy Groq thật (`openai/gpt-oss-120b`):**
   - Dự đoán: [`eval/runs/pa3-dev-run/predictions.jsonl`](eval/runs/pa3-dev-run/predictions.jsonl)
   - Báo cáo `eval.mjs` nguyên văn: [`eval/runs/pa3-dev-run/eval-report.txt`](eval/runs/pa3-dev-run/eval-report.txt)
@@ -114,7 +114,9 @@ node eval/dev/eval.mjs --data eval/dev --predictions eval/runs/pa3-dev-run/predi
 
 ### 3.2. Mô hình sử dụng & Phép tính Chi phí cho 1 Lab gồm 80 Bài nộp
 
-- **Nhà cung cấp & Mô hình:** **Groq** — **`openai/gpt-oss-120b`** (`temperature = 0`, `response_format = json_object`).
+- **Nhà cung cấp, Mô hình & Model Host cho Held-out Proxy:**
+  - Nhà cung cấp & Mô hình: **Groq** — **`openai/gpt-oss-120b`** (`temperature = 0`, `response_format = json_object`).
+  - **Model Host cần mở trên Proxy khi chấm Held-out (`PA#4`):** **`api.groq.com`** (HTTPS cổng `443`, endpoint `https://api.groq.com/openai/v1/chat/completions`; `GroqLlmClient` tự động nhận diện biến môi trường `HTTPS_PROXY` / `HTTP_PROXY` và `MODEL_BASE_URL` nếu có).
 - **Đơn giá niêm yết của Groq cho `openai/gpt-oss-120b`:**
   - Input (prompt): **\$0.15 / 1,000,000 tokens**
   - Output (completion): **\$0.60 / 1,000,000 tokens**
