@@ -307,3 +307,23 @@
 - **Rejected (Đã từ chối):**
   - Từ chối chỉnh sửa chuỗi mã nguồn bên trong thẻ `<student_code_...>` (ví dụ xóa chuỗi `</student_code>` khỏi dòng code), vì làm thay đổi ký tự trên dòng code sẽ khiến `EvidenceVerifier` (`G2`) đối chiếu lệch với `strippedCode`.
   - Từ chối đưa bất kỳ tên bài toán hay đặc điểm riêng của tập `eval/dev` hoặc `eval/custom-cases` vào trong `PromptBuilder` hay `BanListHardRuleChecker`.
+
+---
+
+## A25 — Thiết lập Cổng Đánh giá Tự động `eval-gate` trên GitHub Actions CI (`ci/pa4-eval-gate`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu Tiêu chí 1 *The eval gates CI* & *Catching your assistant* của Rubric `PA#4`):**
+  1. Trước PR này, `.github/workflows/ci.yml` đã có 6 jobs (`lint`, `format-check`, `typecheck`, `test`, `secrets`, `sandbox-tests`) nhưng chưa có job chạy trực tiếp `checker-cli.jar` với mô hình thật trên cả `eval/dev` (47 bài, 102 cặp) và `eval/custom-cases` (16 bài, 32 cặp) rồi chấm bằng `eval/dev/eval.mjs`.
+  2. Rubric `PA#4` yêu cầu rõ: (a) predictions phải được sinh mới bên trong chính CI job bằng mô hình thật (tuyệt đối không đọc file `predictions.jsonl` commit sẵn trong repo), (b) mọi mã thoát khác `0` phải làm đỏ job (không dùng `continue-on-error`, `|| true` hay bỏ qua mã thoát), (c) khóa API chỉ lưu trong GitHub Repository Secrets, và (d) phải nêu rõ cách cổng xử lý Pull Request mở từ fork (không được cấp secret).
+- **Changed (Quyết định triển khai trong `PR 1B`):**
+  - Bổ sung job độc lập thứ 7 `eval-gate` vào `.github/workflows/ci.yml` (chạy trên mọi `pull_request` vào `main`, `push` lên `main` và tag `pa*`, `timeout-minutes: 15`):
+    - Bước kiểm tra toàn vẹn SHA-256 của bộ đề công bố (`eval/dev/eval.mjs` bắt đầu `c836edd8713521bb`, `eval/dev/labels.jsonl` bắt đầu `262cda7b0ef5612e`).
+    - Build `./backend/gradlew -p backend --no-daemon checkerCliJar`.
+    - Sinh file dự đoán và nhật ký lời gọi mới hoàn toàn trong `$RUNNER_TEMP` bằng Groq thật (`openai/gpt-oss-120b`, khóa `MODEL_API_KEY` đọc từ `${{ secrets.MODEL_API_KEY }}`, trần chi phí `CHECKER_BUDGET_USD=0.50`) cho **cả `eval/dev` và `eval/custom-cases`**, rồi chấm cả hai bằng `node eval/dev/eval.mjs` dưới `set -euo pipefail`.
+    - In bảng tổng hợp số lời gọi và chi phí USD thực tế của lần chạy CI ra log và `$GITHUB_STEP_SUMMARY`.
+    - **Cơ chế fail-closed cho PR từ fork:** khi `MODEL_API_KEY` trống, job vẫn chạy kiểm tra chẩn đoán offline `MODEL_OFF=1` để báo cáo hard rules cho người đóng góp rồi thoát mã `1` (`fail-closed`), buộc maintainer rà soát mã nguồn và chạy lại trên nhánh nội bộ trước khi merge vào `main`.
+  - Đã kiểm chứng cục bộ SHA-256, build `checkerCliJar` và chạy thử nhánh `MODEL_OFF=1` + `eval.mjs` trên cả `eval/dev` (`0` wrongful, exit `1`) lẫn `eval/custom-cases` (`0` wrongful, exit `1`).
+- **Rejected (Đã từ chối):**
+  - Từ chối cho job `eval-gate` thoát mã `0` (bỏ qua bước chấm mô hình thật) khi `MODEL_API_KEY` trống trên PR từ fork — vì như vậy một PR từ fork hoặc lỗi cấu hình thiếu secret sẽ âm thầm qua mặt Required check trên `main`.
+  - Từ chối dùng `set +e`, `|| true` hay `continue-on-error: true` ở bất kỳ bước nào trong `eval-gate`.

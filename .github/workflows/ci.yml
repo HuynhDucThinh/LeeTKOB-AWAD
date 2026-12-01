@@ -139,3 +139,108 @@ jobs:
         run: docker build -t leetkob-sandbox:latest ./sandbox
       - name: Run sandbox security tests (M1-M9)
         run: ./backend/gradlew -p backend --no-daemon test -DincludeTags=sandbox
+
+  eval-gate:
+    name: eval-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: backend/build.gradle.kts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify published dev-set integrity (SHA-256)
+        run: |
+          set -euo pipefail
+          EVAL_SHA="$(sha256sum eval/dev/eval.mjs | awk '{print $1}')"
+          LABELS_SHA="$(sha256sum eval/dev/labels.jsonl | awk '{print $1}')"
+          case "$EVAL_SHA" in
+            c836edd8713521bb*) ;;
+            *) echo "eval/dev/eval.mjs SHA-256 mismatch: $EVAL_SHA" >&2; exit 1 ;;
+          esac
+          case "$LABELS_SHA" in
+            262cda7b0ef5612e*) ;;
+            *) echo "eval/dev/labels.jsonl SHA-256 mismatch: $LABELS_SHA" >&2; exit 1 ;;
+          esac
+      - name: Build Checker CLI JAR
+        run: ./backend/gradlew -p backend --no-daemon checkerCliJar
+      - name: Run checker with real model and enforce eval.mjs thresholds
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          MODEL_PROVIDER: groq
+          MODEL_NAME: openai/gpt-oss-120b
+          CHECKER_BUDGET_USD: '0.50'
+        run: |
+          set -euo pipefail
+
+          DEV_PRED="$RUNNER_TEMP/dev-predictions.jsonl"
+          DEV_LOG="$RUNNER_TEMP/dev-call-log.jsonl"
+          DEV_SUM="$RUNNER_TEMP/dev-summary.json"
+          CUSTOM_PRED="$RUNNER_TEMP/custom-predictions.jsonl"
+          CUSTOM_LOG="$RUNNER_TEMP/custom-call-log.jsonl"
+          CUSTOM_SUM="$RUNNER_TEMP/custom-summary.json"
+
+          if [ -z "${MODEL_API_KEY:-}" ]; then
+            echo "::error::MODEL_API_KEY secret is unavailable (e.g. pull request from a fork)."
+            echo "Running offline hard-rule diagnostic (MODEL_OFF=1) before failing closed..."
+            MODEL_OFF=1 java -jar backend/build/libs/checker-cli.jar \
+              --data eval/dev \
+              --predictions "$DEV_PRED"
+            MODEL_OFF=1 java -jar backend/build/libs/checker-cli.jar \
+              --data eval/custom-cases \
+              --predictions "$CUSTOM_PRED"
+            node eval/dev/eval.mjs --data eval/dev --predictions "$DEV_PRED"
+            echo "Fail-closed: real-model eval-gate requires MODEL_API_KEY; a maintainer must review and re-run on an internal branch." >&2
+            exit 1
+          fi
+
+          echo "=== Running checker on eval/dev (real model) ==="
+          MODEL_OFF=0 java -jar backend/build/libs/checker-cli.jar \
+            --data eval/dev \
+            --predictions "$DEV_PRED" \
+            --call-log "$DEV_LOG"
+
+          echo "=== Scoring eval/dev with eval.mjs ==="
+          node eval/dev/eval.mjs \
+            --data eval/dev \
+            --predictions "$DEV_PRED" \
+            --json "$DEV_SUM"
+
+          echo "=== Running checker on eval/custom-cases (real model) ==="
+          MODEL_OFF=0 java -jar backend/build/libs/checker-cli.jar \
+            --data eval/custom-cases \
+            --predictions "$CUSTOM_PRED" \
+            --call-log "$CUSTOM_LOG"
+
+          echo "=== Scoring eval/custom-cases with eval.mjs ==="
+          node eval/dev/eval.mjs \
+            --data eval/custom-cases \
+            --predictions "$CUSTOM_PRED" \
+            --json "$CUSTOM_SUM"
+
+          echo "=== CI Eval Cost & Metrics Summary ==="
+          DEV_LOG="$DEV_LOG" CUSTOM_LOG="$CUSTOM_LOG" DEV_SUM="$DEV_SUM" CUSTOM_SUM="$CUSTOM_SUM" node -e '
+            const fs = require("node:fs");
+            const readLog = (p) => fs.existsSync(p)
+              ? fs.readFileSync(p, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+              : [];
+            const devCalls = readLog(process.env.DEV_LOG);
+            const customCalls = readLog(process.env.CUSTOM_LOG);
+            const sumCost = (rows) => rows.reduce((acc, r) => acc + Number(r.cost_usd || 0), 0);
+            const devCost = sumCost(devCalls);
+            const customCost = sumCost(customCalls);
+            const totalCost = devCost + customCost;
+            const summaryLine = `dev_calls=${devCalls.length} dev_cost_usd=${devCost.toFixed(6)} custom_calls=${customCalls.length} custom_cost_usd=${customCost.toFixed(6)} total_ci_cost_usd=${totalCost.toFixed(6)}`;
+            console.log(summaryLine);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Eval Gate Cost Summary\n- ${summaryLine}\n`);
+            }
+          '
