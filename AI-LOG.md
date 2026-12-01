@@ -327,3 +327,21 @@
 - **Rejected (Đã từ chối):**
   - Từ chối cho job `eval-gate` thoát mã `0` (bỏ qua bước chấm mô hình thật) khi `MODEL_API_KEY` trống trên PR từ fork — vì như vậy một PR từ fork hoặc lỗi cấu hình thiếu secret sẽ âm thầm qua mặt Required check trên `main`.
   - Từ chối dùng `set +e`, `|| true` hay `continue-on-error: true` ở bất kỳ bước nào trong `eval-gate`.
+
+---
+
+## A26 — Điều tiết Tốc độ Gọi Groq (Adaptive TPM Pacing) Khắc phục Lỗi 429 trên `eval-gate` (`fix/pa4-groq-rate-limit-pacing`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Sự cố thật trên GitHub Actions CI run sau khi merge `PR 1B`):**
+  1. Ở lần chạy `eval-gate` thật trên `main` (run `#46606089871`), Groq free tier áp trần Tokens/phút (`TPM` ~`8.000` cho `openai/gpt-oss-120b`). Do `checker-cli.jar` gọi liên tiếp ~47 lời gọi semantic (`~1.350` tokens/lần) không nghỉ và `GroqLlmClient` chỉ retry tối đa `3` lần với trần chờ `20s`, có **11 lời gọi** bị HTTP `429 (tokens:rate_limit_exceeded)` và hạ về `unsure (provider_error)`.
+  2. Dù `wrongful deductions` vẫn là `0`, 5 trong số 11 ca `429` là bài vi phạm thật nên Recall tụt từ `94.6%` xuống `86.5%` (`< 90.0%`), khiến `eval-gate` báo đỏ đúng như thiết kế.
+- **Changed (Quyết định khắc phục):**
+  - Nâng cấp `GroqLlmClient`:
+    - Bổ sung bộ phân tích chuỗi thời lượng kiểu Go (`parseDurationMillis`: `"500ms"`, `"7.66s"`, `"1m2.5s"`, `"12"`) để đọc chính xác `retry-after`, `x-ratelimit-reset-tokens`, `x-ratelimit-reset-requests`.
+    - Bổ sung cơ chế **adaptive TPM pacing**: sau mỗi phản hồi `200`, nếu `x-ratelimit-remaining-tokens < 2000`, client chủ động chờ hết `x-ratelimit-reset-tokens` trước khi gửi yêu cầu kế tiếp thay vì đâm thẳng vào `429`.
+    - Tăng `DEFAULT_MAX_RETRIES` từ `3` lên `6` và nâng trần chờ `MAX_RETRY_DELAY_MS` từ `20s` lên `65s` (trọn 1 cửa sổ phút của Groq) mà vẫn giữ nguyên `requestTimeout = 30s` của Guardrail `G3`.
+  - Bổ sung bài kiểm thử loopback `parsesGroqRateLimitDurationsAndAppliesAdaptivePacingAnd429Recovery` trong `GroqLlmClientUnitTest`.
+  - Tăng `timeout-minutes` của job `eval-gate` trong `.github/workflows/ci.yml` từ `15` lên `20` để dư dả cho ~63 lời gọi semantic được điều tiết tốc độ qua cả `eval/dev` và `eval/custom-cases`.
+- **Rejected (Đã từ chối):**
+  - Từ chối tắt hoặc nới lỏng ngưỡng `eval-gate` trên CI hay đổi sang đọc file predictions có sẵn — giữ nguyên cổng nghiêm ngặt và sửa đúng nguyên nhân gốc ở tầng HTTP client.
