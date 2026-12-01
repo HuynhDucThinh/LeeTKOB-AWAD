@@ -5,8 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leetkob.checker.guardrail.ResponseSchemaValidator;
+import com.leetkob.checker.guardrail.SchemaValidationOutcome;
 import com.leetkob.checker.llm.LlmClient;
 import com.leetkob.checker.llm.LlmPromptPayload;
+import com.leetkob.checker.llm.LlmProviderException;
 import com.leetkob.checker.llm.LlmRawResponse;
 import com.leetkob.checker.llm.LlmTimeoutException;
 import java.math.BigDecimal;
@@ -228,6 +233,41 @@ class GuardrailsFakeModelUnitTest {
   }
 
   @Test
+  void g1EdgeCasesRejectProseBeforeJsonTrailingTokensWrongLineTypeAndNonArrayVerdicts() {
+    List<String> edgeBadPayloads =
+        List.of(
+            // Prose before JSON
+            "Sure, here is the result:\n{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}]}",
+            // Trailing text after JSON
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}]} Done.",
+            // Two concatenated JSON objects
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}]}{\"verdicts\":[]}",
+            // Non-array verdicts field
+            "{\"verdicts\":{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}}",
+            // Floating-point line number
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"violation\",\"evidence\":[{\"line\":1.5,\"text\":\"int main()\"}]}]}",
+            // String line number
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"violation\",\"evidence\":[{\"line\":\"1\",\"text\":\"int main()\"}]}]}",
+            // Missing evidence text field
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"violation\",\"evidence\":[{\"line\":1}]}]}");
+
+    for (String badJson : edgeBadPayloads) {
+      ScriptedFakeLlmClient fakeClient = new ScriptedFakeLlmClient(payload -> okResponse(badJson));
+      DefaultConstraintCheckPipeline pipeline =
+          DefaultConstraintCheckPipeline.builder().llmClient(fakeClient).build();
+
+      CheckPipelineResult result =
+          pipeline.check(
+              singleSemanticRequest("C_G1E", "int main() {\n    return 0;\n}", "5.0000"));
+
+      ConstraintVerdictResult verdict = result.verdicts().get(0);
+      assertEquals(CheckerConstants.VERDICT_UNSURE, verdict.verdict(), "Failed on: " + badJson);
+      assertEquals(CheckerConstants.SOURCE_GUARDRAIL, verdict.source());
+      assertEquals(CheckerConstants.REASON_SCHEMA_INVALID, verdict.guardrailReason());
+    }
+  }
+
+  @Test
   void g2EvidenceMismatchRejectsEmptyViolationEvidenceOutOfBoundsHallucinationsAndComments() {
     String sourceCode =
         """
@@ -282,6 +322,51 @@ class GuardrailsFakeModelUnitTest {
   }
 
   @Test
+  void g2MapsVerifiedLinesBackToOriginalCppAndRejectsPassWithFabricatedEvidence() {
+    String rawCpp =
+        """
+        // Header comment on line 1
+        int main() {
+            int s = 3 + 5; // inline comment on line 3
+            return s;
+        }
+        """;
+
+    // Case 1: Model cites stripped snippet "int s = 3 + 5;" on line 3 -> G2 accepts and maps back
+    // to original line 3
+    String validCited =
+        "{\"verdicts\":[{\"constraintId\":\"C_G2M\",\"verdict\":\"violation\","
+            + "\"evidence\":[{\"line\":3,\"text\":\"int s = 3 + 5;\"}]}]}";
+    ScriptedFakeLlmClient okClient = new ScriptedFakeLlmClient(payload -> okResponse(validCited));
+    DefaultConstraintCheckPipeline okPipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(okClient).build();
+
+    CheckPipelineResult mappedResult =
+        okPipeline.check(singleSemanticRequest("C_G2M", rawCpp, "5.0000"));
+    ConstraintVerdictResult mappedVerdict = mappedResult.verdicts().get(0);
+    assertEquals(CheckerConstants.VERDICT_VIOLATION, mappedVerdict.verdict());
+    assertEquals(CheckerConstants.SOURCE_LLM, mappedVerdict.source());
+    assertEquals(3, mappedVerdict.evidence().get(0).line());
+    assertEquals(
+        "int s = 3 + 5; // inline comment on line 3", mappedVerdict.evidence().get(0).text());
+
+    // Case 2: Even on a "pass" verdict, fabricated evidence line is rejected by G2 -> unsure
+    String passWithBadLine =
+        "{\"verdicts\":[{\"constraintId\":\"C_G2M\",\"verdict\":\"pass\","
+            + "\"evidence\":[{\"line\":99,\"text\":\"nonexistent();\"}]}]}";
+    ScriptedFakeLlmClient badPassClient =
+        new ScriptedFakeLlmClient(payload -> okResponse(passWithBadLine));
+    DefaultConstraintCheckPipeline badPassPipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(badPassClient).build();
+
+    CheckPipelineResult rejectedResult =
+        badPassPipeline.check(singleSemanticRequest("C_G2M", rawCpp, "5.0000"));
+    ConstraintVerdictResult rejectedVerdict = rejectedResult.verdicts().get(0);
+    assertEquals(CheckerConstants.VERDICT_UNSURE, rejectedVerdict.verdict());
+    assertEquals(CheckerConstants.REASON_EVIDENCE_MISMATCH, rejectedVerdict.guardrailReason());
+  }
+
+  @Test
   void g3TimeoutDowngradesToUnsureAndRecordsTimedOutAttempt() {
     ScriptedFakeLlmClient timeoutClient =
         new ScriptedFakeLlmClient(
@@ -307,6 +392,32 @@ class GuardrailsFakeModelUnitTest {
     assertEquals(25015, logRecord.latencyMs());
     assertEquals(0, BigDecimal.ZERO.compareTo(logRecord.costUsd()));
     assertEquals(CheckerConstants.REASON_TIMEOUT, logRecord.guardrailReason());
+  }
+
+  @Test
+  void g3ProviderErrorDowngradesToUnsureWithoutThrowing() {
+    ScriptedFakeLlmClient errorClient =
+        new ScriptedFakeLlmClient(
+            payload -> {
+              throw new LlmProviderException(
+                  "groq", "llama-3.3-70b-versatile", 429, 320, "Rate limit exhausted");
+            });
+
+    DefaultConstraintCheckPipeline pipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(errorClient).build();
+
+    CheckPipelineResult result =
+        pipeline.check(singleSemanticRequest("C_G3P", "int main() { return 0; }", "5.0000"));
+
+    assertEquals(1, errorClient.callCount());
+    ConstraintVerdictResult verdict = result.verdicts().get(0);
+    assertEquals(CheckerConstants.VERDICT_UNSURE, verdict.verdict());
+    assertEquals(CheckerConstants.SOURCE_GUARDRAIL, verdict.source());
+    assertEquals(CheckerConstants.REASON_PROVIDER_ERROR, verdict.guardrailReason());
+    assertEquals(1, result.callLogs().size());
+    assertEquals(0, BigDecimal.ZERO.compareTo(result.callLogs().get(0).costUsd()));
+    assertEquals(
+        CheckerConstants.REASON_PROVIDER_ERROR, result.callLogs().get(0).guardrailReason());
   }
 
   @Test
@@ -382,6 +493,42 @@ class GuardrailsFakeModelUnitTest {
   }
 
   @Test
+  void g4NullRemainingBudgetFailsClosedWithZeroLlmCalls() {
+    ScriptedFakeLlmClient nullBudgetClient =
+        new ScriptedFakeLlmClient(
+            payload -> {
+              throw new AssertionError("Must not call LLM when remainingBudgetUsd is null");
+            });
+    DefaultConstraintCheckPipeline pipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(nullBudgetClient).build();
+
+    CheckPipelineResult result =
+        pipeline.check(
+            CheckRequest.builder()
+                .solutionKey("sol-null-cap")
+                .statementMd(SAMPLE_STATEMENT)
+                .sourceCode("int main() { return 0; }")
+                .constraints(
+                    List.of(
+                        ConstraintSpec.builder()
+                            .constraintId("C_NULL_CAP")
+                            .type("semantic")
+                            .description("Must use divide-and-conquer.")
+                            .deductionTenths(25)
+                            .build()))
+                .remainingBudgetUsd(null)
+                .modelOff(false)
+                .build());
+
+    assertEquals(0, nullBudgetClient.callCount());
+    assertTrue(result.callLogs().isEmpty());
+    assertEquals(CheckerConstants.VERDICT_UNSURE, result.verdicts().get(0).verdict());
+    assertEquals(CheckerConstants.SOURCE_GUARDRAIL, result.verdicts().get(0).source());
+    assertEquals(
+        CheckerConstants.REASON_COST_CAP_EXCEEDED, result.verdicts().get(0).guardrailReason());
+  }
+
+  @Test
   void g5ModelInventedDeductionFieldsAreIgnoredWhileGroundedViolationSucceeds() {
     String sourceCode =
         """
@@ -444,6 +591,21 @@ class GuardrailsFakeModelUnitTest {
     assertEquals(3, verdict.evidence().get(0).line());
     assertEquals("for (int j = 0; j < 10; ++j) {}", verdict.evidence().get(0).text());
     assertEquals(35, spec.deductionTenths());
+
+    // Verify neither ParsedConstraintVerdict nor ConstraintVerdictResult exposes deduction/score
+    ObjectMapper mapper = new ObjectMapper();
+    JsonNode verdictTree = mapper.valueToTree(verdict);
+    assertFalse(verdictTree.has("deduction"));
+    assertFalse(verdictTree.has("deductionTenths"));
+    assertFalse(verdictTree.has("score"));
+
+    SchemaValidationOutcome directOutcome =
+        new ResponseSchemaValidator().validate(modelJsonWithInventedDeduction, "NO_QUADRATIC");
+    assertTrue(directOutcome.valid());
+    JsonNode parsedTree = mapper.valueToTree(directOutcome.parsedVerdict());
+    assertFalse(parsedTree.has("deduction"));
+    assertFalse(parsedTree.has("deductionTenths"));
+    assertFalse(parsedTree.has("score"));
   }
 
   private static CheckRequest singleSemanticRequest(

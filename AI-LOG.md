@@ -360,3 +360,33 @@
 - **Rejected (Đã từ chối):**
   - Từ chối điền ước lượng hay số giả vào bảng 3 lần chạy lặp (`pa4-repeat-1..3`) trong `PA4.md`; để trống rõ ràng chờ TV3 chạy chốt trên đúng commit cuối cùng sau khi `PR 2A` hợp nhất.
   - Từ chối gộp thay đổi `PA4.md` vào cùng commit `df1d3fd` sửa `PromptBuilder.java`, để commit sửa checker trên PR #40 tách bạch 100% giúp người chấm kiểm tra `git show df1d3fd` thấy chỉ sửa đúng logic checker.
+
+
+---
+
+## A28 — Kiểm toán Đột biến & Phủ Nhánh Biên 5 Guardrails `G1–G5` (`test/pa4-guardrails-mutation-audit`)
+
+- **Thành viên thực hiện:** Lê Trung Thành Đạt (`23120228` — TV2) · **Công cụ AI:** Antigravity.
+- **Observed (Kiểm toán mã nguồn `ResponseSchemaValidator`, `EvidenceVerifier`, `DefaultConstraintCheckPipeline` và kết quả chạy kiểm toán đột biến thực tế):**
+  1. **Khoảng trống nhánh biên phát hiện trước khi bổ sung test:**
+     - `G1`: `GuardrailsFakeModelUnitTest` chưa kiểm thử tường minh trường hợp văn xuôi đứng trước JSON (`Sure, here is the result: {...}`), văn bản dư sau dấu `}` (`{...} Done.`), 2 object JSON nối tiếp, trường `evidence.line` kiểu số thực (`1.5`) hoặc chuỗi (`"1"`), thiếu trường `text` trong `evidence`, và `verdicts` không phải mảng.
+     - `G2`: Chưa có test kiểm chứng luồng ánh xạ ngược số dòng + nội dung dòng `.cpp` gốc khi code gốc có comment cuối dòng (`int s = 3 + 5; // inline comment on line 3`), cũng như trường hợp model trả `verdict = "pass"` nhưng bịa `evidence` (`line = 99`).
+     - `G3`: Mới kiểm thử `LlmTimeoutException`, chưa có test riêng cho `LlmProviderException` (ví dụ HTTP `429`) hạ về `unsure (provider_error)` trong `GuardrailsFakeModelUnitTest`.
+     - `G4`: Mới kiểm thử `remainingBudgetUsd = 0` và vượt ngân sách giữa chừng, chưa kiểm thử `remainingBudgetUsd = null` (fail-closed với `0` lời gọi LLM).
+     - `G5`: Mới kiểm tra `spec.deductionTenths()` trên record bất biến `ConstraintSpec`, chưa khẳng định JSON tuần tự hóa của `ConstraintVerdictResult` và `ParsedConstraintVerdict` không bao giờ chứa các khóa `deduction`, `deductionTenths`, `score`.
+  2. **Kết quả Kiểm toán Đột biến (*Mutation Audit*) thực tế (lần lượt vô hiệu hóa từng guardrail trong code chính rồi chạy test với fake model):**
+     - **Đột biến `G1` (vô hiệu hóa nhánh `!schemaOutcome.valid()` trong `DefaultConstraintCheckPipeline`):** `GuardrailsFakeModelUnitTest` báo **FAIL (`12 tests completed, 2 failed`)**: `g1SchemaInvalidDowngradesMalformedFencedWrongVerdictAndDuplicateIdsToUnsure` và `g1EdgeCasesRejectProseBeforeJsonTrailingTokensWrongLineTypeAndNonArrayVerdicts`.
+     - **Đột biến `G2` (vô hiệu hóa nhánh `!evidenceOutcome.valid()` trong `DefaultConstraintCheckPipeline`):** `GuardrailsFakeModelUnitTest` báo **FAIL (`12 tests completed, 2 failed`)**: `g2EvidenceMismatchRejectsEmptyViolationEvidenceOutOfBoundsHallucinationsAndComments` và `g2MapsVerifiedLinesBackToOriginalCppAndRejectsPassWithFabricatedEvidence`.
+     - **Đột biến `G3` (bỏ hạ cấp `unsure` khi `LlmTimeoutException`, chuyển thành `pass`):** `GuardrailsFakeModelUnitTest` báo **FAIL (`12 tests completed, 1 failed`)**: `g3TimeoutDowngradesToUnsureAndRecordsTimedOutAttempt`.
+     - **Đột biến `G4` (vô hiệu hóa kiểm tra `runningRemainingBudget <= 0`):** `GuardrailsFakeModelUnitTest` báo **FAIL (`12 tests completed, 1 failed`)**: `g4CostCapBlocksCallsWhenZeroAndStopsSubsequentConstraintsWhenExhaustedMidRun`.
+     - **Đột biến `G5` (thử tự động trừ 30 điểm trên `submission` trong `JudgeWorker`):** `JudgeWorkerIntegrationPolicyUnitTest` báo **FAIL (`1 test completed, 1 failed`)**: `violationNeverAutoDeductsScorePersistsCallLogsComputesBudgetAndUsesSampler`.
+- **Changed (Các commit tách riêng từng guardrail trên nhánh `test/pa4-guardrails-mutation-audit`):**
+  - `11e5760` (`test(guardrail-g1)`): Bổ sung `g1EdgeCasesRejectProseBeforeJsonTrailingTokensWrongLineTypeAndNonArrayVerdicts`.
+  - `e4485cd` (`test(guardrail-g2)`): Bổ sung `g2MapsVerifiedLinesBackToOriginalCppAndRejectsPassWithFabricatedEvidence`.
+  - `05dd59b` (`test(guardrail-g3)`): Bổ sung `g3ProviderErrorDowngradesToUnsureWithoutThrowing`.
+  - `327ab2e` (`test(guardrail-g4)`): Bổ sung `g4NullRemainingBudgetFailsClosedWithZeroLlmCalls`.
+  - `94a8fae` (`test(guardrail-g5)`): Bổ sung kiểm tra cấu trúc JSON tuần tự hóa của `ConstraintVerdictResult` và `ParsedConstraintVerdict` không mang trường trừ điểm/điểm số.
+  - Khôi phục nguyên bản 100% mã nguồn chính sau khi hoàn tất kiểm toán đột biến; chạy xanh toàn bộ bộ kiểm thử + Spotless + Checkstyle + secret scan.
+- **Rejected (Đã từ chối):**
+  - Từ chối gộp các bài test của nhiều guardrail vào chung một commit — tuân thủ đúng quy tắc mỗi guardrail 1 commit riêng biệt.
+  - Từ chối giữ bất kỳ thay đổi đột biến hay cờ tắt guardrail nào trong `src/main/`.
