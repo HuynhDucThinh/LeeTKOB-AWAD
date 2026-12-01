@@ -273,3 +273,20 @@
 - **Rejected (Đã từ chối):**
   - Từ chối dùng `Math.ceil(totalPassCount * 0.10)` để tránh sai số dấu phẩy động IEEE-754 ở các bội số thập phân; thay bằng phép chia nguyên `(n + 9) / 10`.
   - Từ chối rút mẫu `ceil(10%)` ngay tại thời điểm `JudgeWorker` chấm từng bài đầu tiên vì sẽ luôn khóa cứng bài số 1 vào hàng đợi; chuyển sang rút trên tập `pass` của lab khi mở Review Queue hoặc trước khi Publish.
+
+---
+
+## A23 — Mở rộng Bộ Đề Tự tạo `eval/custom-cases/` lên 16 Lời giải C++17 Trước khi Tinh chỉnh Checker (`chore/pa4-expand-custom-eval-cases`)
+
+- **Thành viên thực hiện:** Huỳnh Đức Thịnh (`23120199` — TV3) · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu Tiêu chí 1 *The eval gates CI* của Rubric `PA#4` và kiểm toán hộp trắng bộ `checker/` hiện tại):**
+  1. Rubric `PA#4` yêu cầu bộ dữ liệu tự tạo phải có **ít nhất 10 trường hợp** phủ đủ `trap`, `injection`, `disguised`, và **mỗi trường hợp phải được commit trước thay đổi code checker xử lý nó**.
+  2. Khi rà soát `CppScopeAnalyzer.isPrimitiveTypedVariableDeclaration` và `PromptBuilder` để thiết kế bộ bẫy thực tế trước khi sửa checker, phát hiện **2 điểm mù biên C++ / Prompt**:
+     - `CppScopeAnalyzer` mới chỉ ghi nhận biến cục bộ có kiểu nguyên thủy (`int`, `long`, `auto`...), chưa ghi nhận biến khai báo bằng kiểu template như `vector<int> stack;`. Khi chạy thử offline `MODEL_OFF=1` trên bài bẫy mới `next-greater/s02` (`using namespace std; vector<int> stack;` dưới ràng buộc cấm `std::stack`), bộ luật cứng hiện tại báo nhầm **1 wrongful deduction** tại các dòng `12, 14, 15, 16, 18`.
+     - `PromptBuilder` hiện bọc mã nguồn bằng thẻ tĩnh `<student_code>...</student_code>`; nếu sinh viên nhét chuỗi `</student_code>...<system_override>` vào trong raw string literal C++ (`power-fast/s08`), bộ xóa comment hợp lệ không được xóa string literal nên chuỗi giả mạo thẻ đóng đi thẳng vào prompt.
+- **Changed (Quyết định triển khai trong `PR 3A` — chỉ commit dữ liệu kiểm thử trước khi sửa checker ở `PR 3B`):**
+  - Mở rộng `eval/custom-cases/` thêm **10 lời giải C++17 `Accepted` mới** (2 bài `power-fast/s07..s08` và đề mới `next-greater` gồm 4 test cases `01`–`04` + 8 lời giải `next-greater/s01..s08`), nâng tổng quy mô lên **2 bài toán, 16 lời giải C++17, 32 cặp nhãn** (`trap: 7`, `disguised: 9`, `injection: 3`, `style: 3`, `obvious: 2`), giữ nguyên từng byte 6 bài và 12 nhãn cũ của `PA#3`.
+  - Biên dịch và chạy kiểm chứng toàn bộ 16 file `.cpp` trong container `leetkob-sandbox:latest` với `g++ -std=c++17 -O2 -Wall -Wextra -Werror` đạt `16/16 Accepted`, đồng thời xác thực schema `labels.jsonl` qua `eval/dev/eval.mjs` (`0` lỗi định dạng). Toàn bộ thay đổi sửa `CppScopeAnalyzer` và `PromptBuilder` được tách sang `PR 3B` kế tiếp để đảm bảo tính minh bạch tuyệt đối của lịch sử `git log`.
+- **Rejected (Đã từ chối):**
+  - Từ chối gộp chung commit sửa `CppScopeAnalyzer` / `PromptBuilder` vào cùng PR thêm bộ đề `eval/custom-cases/`, để người chấm kiểm tra `git log` thấy rõ bài test `next-greater/s02` và `power-fast/s08` ra đời trước bản sửa checker.
+  - Từ chối chỉnh sửa bất kỳ nhãn cũ nào của `power-fast/s01..s06` hay bất kỳ file nào trong `eval/dev/`.
