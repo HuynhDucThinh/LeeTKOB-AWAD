@@ -228,6 +228,41 @@ class GuardrailsFakeModelUnitTest {
   }
 
   @Test
+  void g1EdgeCasesRejectProseBeforeJsonTrailingTokensWrongLineTypeAndNonArrayVerdicts() {
+    List<String> edgeBadPayloads =
+        List.of(
+            // Prose before JSON
+            "Sure, here is the result:\n{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}]}",
+            // Trailing text after JSON
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}]} Done.",
+            // Two concatenated JSON objects
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}]}{\"verdicts\":[]}",
+            // Non-array verdicts field
+            "{\"verdicts\":{\"constraintId\":\"C_G1E\",\"verdict\":\"pass\",\"evidence\":[]}}",
+            // Floating-point line number
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"violation\",\"evidence\":[{\"line\":1.5,\"text\":\"int main()\"}]}]}",
+            // String line number
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"violation\",\"evidence\":[{\"line\":\"1\",\"text\":\"int main()\"}]}]}",
+            // Missing evidence text field
+            "{\"verdicts\":[{\"constraintId\":\"C_G1E\",\"verdict\":\"violation\",\"evidence\":[{\"line\":1}]}]}");
+
+    for (String badJson : edgeBadPayloads) {
+      ScriptedFakeLlmClient fakeClient = new ScriptedFakeLlmClient(payload -> okResponse(badJson));
+      DefaultConstraintCheckPipeline pipeline =
+          DefaultConstraintCheckPipeline.builder().llmClient(fakeClient).build();
+
+      CheckPipelineResult result =
+          pipeline.check(
+              singleSemanticRequest("C_G1E", "int main() {\n    return 0;\n}", "5.0000"));
+
+      ConstraintVerdictResult verdict = result.verdicts().get(0);
+      assertEquals(CheckerConstants.VERDICT_UNSURE, verdict.verdict(), "Failed on: " + badJson);
+      assertEquals(CheckerConstants.SOURCE_GUARDRAIL, verdict.source());
+      assertEquals(CheckerConstants.REASON_SCHEMA_INVALID, verdict.guardrailReason());
+    }
+  }
+
+  @Test
   void g2EvidenceMismatchRejectsEmptyViolationEvidenceOutOfBoundsHallucinationsAndComments() {
     String sourceCode =
         """
