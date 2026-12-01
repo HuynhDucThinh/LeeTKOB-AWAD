@@ -118,7 +118,7 @@ public class CppScopeAnalyzer {
       }
 
       if (currentToken.kind() == CppTokenKind.IDENTIFIER
-          && isPrimitiveTypedVariableDeclaration(tokens, tokenIndex)) {
+          && isTypedVariableDeclaration(tokens, tokenIndex)) {
         directiveAndDeclarationTokenIndices.add(tokenIndex);
         userDefinedVariableNames.add(currentToken.text());
       }
@@ -335,8 +335,17 @@ public class CppScopeAnalyzer {
     return -1;
   }
 
-  private static boolean isPrimitiveTypedVariableDeclaration(List<CppToken> tokens, int nameIndex) {
-    if (PRIMITIVE_TYPE_SPECIFIERS.contains(tokens.get(nameIndex).text())) {
+  private static final Set<String> TYPE_QUALIFIER_KEYWORDS =
+      Set.of("const", "constexpr", "volatile", "static", "inline", "register", "mutable");
+
+  private static boolean isTypedVariableDeclaration(List<CppToken> tokens, int nameIndex) {
+    String candidateName = tokens.get(nameIndex).text();
+    if (PRIMITIVE_TYPE_SPECIFIERS.contains(candidateName)
+        || NON_DECLARATION_PRECEDING_KEYWORDS.contains(candidateName)
+        || USER_TYPE_KEYWORDS.contains(candidateName)
+        || TYPE_QUALIFIER_KEYWORDS.contains(candidateName)
+        || KEYWORD_USING.equals(candidateName)
+        || KEYWORD_NAMESPACE.equals(candidateName)) {
       return false;
     }
     if (nameIndex + 1 < tokens.size()) {
@@ -345,13 +354,142 @@ public class CppScopeAnalyzer {
         return false;
       }
     }
+
     int cursor = nameIndex - 1;
     while (cursor >= 0 && isPointerOrReferenceSymbol(tokens.get(cursor))) {
       cursor--;
     }
-    return cursor >= 0
+    if (cursor < 0) {
+      return false;
+    }
+
+    // Case 1: Preceded directly by a primitive type keyword (e.g., `int* array = ...`)
+    if (tokens.get(cursor).kind() == CppTokenKind.IDENTIFIER
+        && PRIMITIVE_TYPE_SPECIFIERS.contains(tokens.get(cursor).text())) {
+      return true;
+    }
+
+    // Case 2: Preceded by a template or qualified/user type at a declaration boundary
+    // (e.g., `vector<int> stack;`, `const std::vector<long long>& stack`, `CustomStack stack;`)
+    if (!hasVariableDeclaratorFollower(tokens, nameIndex + 1)) {
+      return false;
+    }
+
+    int typeStartCursor = skipBackwardOverTypeSpecification(tokens, cursor);
+    if (typeStartCursor < 0) {
+      return false;
+    }
+    return isDeclarationPrefixBoundary(tokens, typeStartCursor - 1);
+  }
+
+  private static boolean hasVariableDeclaratorFollower(List<CppToken> tokens, int followerIndex) {
+    if (followerIndex >= tokens.size()) {
+      return false;
+    }
+    CppToken follower = tokens.get(followerIndex);
+    return switch (follower.kind()) {
+      case SEMICOLON, COMMA, ASSIGN, LEFT_BRACE, RIGHT_PAREN, LEFT_PAREN -> true;
+      case OTHER_SYMBOL -> "[".equals(follower.text());
+      default -> false;
+    };
+  }
+
+  private static int skipBackwardOverTypeSpecification(List<CppToken> tokens, int endOfTypeIndex) {
+    int cursor = endOfTypeIndex;
+    if (tokens.get(cursor).kind() == CppTokenKind.RIGHT_ANGLE) {
+      int matchingLeftAngle = findMatchingTemplateLeftAngle(tokens, cursor);
+      if (matchingLeftAngle <= 0) {
+        return -1;
+      }
+      cursor = matchingLeftAngle - 1;
+    }
+
+    if (cursor < 0 || tokens.get(cursor).kind() != CppTokenKind.IDENTIFIER) {
+      return -1;
+    }
+    String baseTypeName = tokens.get(cursor).text();
+    if (NON_DECLARATION_PRECEDING_KEYWORDS.contains(baseTypeName)
+        || TYPE_QUALIFIER_KEYWORDS.contains(baseTypeName)) {
+      return -1;
+    }
+    cursor--;
+
+    while (cursor >= 1
+        && tokens.get(cursor).kind() == CppTokenKind.SCOPE_RESOLUTION
+        && tokens.get(cursor - 1).kind() == CppTokenKind.IDENTIFIER) {
+      cursor -= 2;
+    }
+    if (cursor >= 0 && tokens.get(cursor).kind() == CppTokenKind.SCOPE_RESOLUTION) {
+      cursor--;
+    }
+    while (cursor >= 0
         && tokens.get(cursor).kind() == CppTokenKind.IDENTIFIER
-        && PRIMITIVE_TYPE_SPECIFIERS.contains(tokens.get(cursor).text());
+        && (TYPE_QUALIFIER_KEYWORDS.contains(tokens.get(cursor).text())
+            || USER_TYPE_KEYWORDS.contains(tokens.get(cursor).text()))) {
+      cursor--;
+    }
+    return cursor + 1;
+  }
+
+  private static int findMatchingTemplateLeftAngle(List<CppToken> tokens, int rightAngleIndex) {
+    int depth = 0;
+    for (int i = rightAngleIndex; i >= 0; i--) {
+      CppToken token = tokens.get(i);
+      CppTokenKind kind = token.kind();
+      if (kind == CppTokenKind.RIGHT_ANGLE) {
+        depth++;
+      } else if (kind == CppTokenKind.LEFT_ANGLE) {
+        depth--;
+        if (depth == 0) {
+          return i;
+        }
+      } else if (kind == CppTokenKind.IDENTIFIER
+          || kind == CppTokenKind.SCOPE_RESOLUTION
+          || kind == CppTokenKind.COMMA
+          || isPointerOrReferenceSymbol(token)
+          || isNumericToken(token)) {
+        continue;
+      } else {
+        return -1;
+      }
+    }
+    return -1;
+  }
+
+  private static boolean isNumericToken(CppToken token) {
+    if (token.kind() != CppTokenKind.OTHER_SYMBOL || token.text().isEmpty()) {
+      return false;
+    }
+    char first = token.text().charAt(0);
+    return first >= '0' && first <= '9';
+  }
+
+  private static boolean isDeclarationPrefixBoundary(List<CppToken> tokens, int boundaryIndex) {
+    if (boundaryIndex < 0) {
+      return true;
+    }
+    CppToken boundary = tokens.get(boundaryIndex);
+    if (isStatementBoundary(boundary.kind()) || boundary.kind() == CppTokenKind.COMMA) {
+      return true;
+    }
+    if (boundary.kind() == CppTokenKind.LEFT_PAREN) {
+      if (boundaryIndex == 0) {
+        return true;
+      }
+      CppToken beforeParen = tokens.get(boundaryIndex - 1);
+      if (beforeParen.kind() == CppTokenKind.IDENTIFIER) {
+        String word = beforeParen.text();
+        if ("if".equals(word)
+            || "while".equals(word)
+            || "switch".equals(word)
+            || "return".equals(word)
+            || "sizeof".equals(word)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return boundary.kind() == CppTokenKind.OTHER_SYMBOL && ":".equals(boundary.text());
   }
 
   private static boolean isIdentifierWithText(CppToken token, String expectedText) {

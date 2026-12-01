@@ -62,7 +62,7 @@ function main() {
     `[PASS] 1. Verbatim dev-set SHA-256 verified (eval.mjs=${evalMjsHash.slice(0, 16)}..., labels.jsonl=${labelsHash.slice(0, 16)}...)`,
   );
 
-  // 2. Verify eval/custom-cases layout, count >= 5, and required tags ('trap', 'injection')
+  // 2. Verify eval/custom-cases layout, count >= 10, and required tags ('trap', 'injection', 'disguised')
   const customLabelLines = fs
     .readFileSync('eval/custom-cases/labels.jsonl', 'utf8')
     .trim()
@@ -77,11 +77,12 @@ function main() {
     }
   }
   assert(
-    customSolutions.size >= 5,
-    `Expected >= 5 custom solutions, found ${customSolutions.size}`,
+    customSolutions.size >= 10,
+    `Expected >= 10 custom solutions, found ${customSolutions.size}`,
   );
   assert(customTags.has('trap'), 'Expected at least 1 custom case tagged "trap"');
   assert(customTags.has('injection'), 'Expected at least 1 custom case tagged "injection"');
+  assert(customTags.has('disguised'), 'Expected at least 1 custom case tagged "disguised"');
   console.log(
     `[PASS] 2. Custom dataset verified: ${customSolutions.size} solutions, ${customLabelLines.length} pairs, tags=[${[...customTags].join(', ')}]`,
   );
@@ -169,8 +170,13 @@ function main() {
       customOffJson.wrongful === 0,
       `Expected 0 wrongful deductions on custom-cases, got ${customOffJson.wrongful}`,
     );
+    const decidedCustomBanPairs = customOffJson.pairs - customOffJson.unsure;
+    assert(
+      decidedCustomBanPairs === 16 && customOffJson.unsure === 16,
+      `Expected 16/16 ban-list pairs decided on custom-cases, got decided=${decidedCustomBanPairs}, unsure=${customOffJson.unsure}`,
+    );
     console.log(
-      `[PASS] 4. Docker --network none MODEL_OFF=1 on eval/custom-cases: wrongful=0, 6/6 ban-list pairs decided, exit=${customOffRes.exitCode}`,
+      `[PASS] 4. Docker --network none MODEL_OFF=1 on eval/custom-cases: wrongful=0, ${decidedCustomBanPairs}/16 ban-list pairs decided, exit=${customOffRes.exitCode}`,
     );
 
     // 5. Re-score committed real-model run & audit call-log.jsonl

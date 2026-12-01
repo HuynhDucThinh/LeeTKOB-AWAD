@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
@@ -15,6 +17,7 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import lombok.Builder;
 
@@ -33,8 +36,8 @@ public class GroqLlmClient implements LlmClient {
   public static final URI OPENAI_CHAT_COMPLETIONS_URI =
       URI.create("https://api.openai.com/v1/chat/completions");
 
-  private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
-  private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(25);
+  private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(15);
+  private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(30);
   private static final int DEFAULT_MAX_TOKENS = 2048;
   private static final int DEFAULT_MAX_RETRIES = 3;
   private static final long DEFAULT_INITIAL_BACKOFF_MS = 2000L;
@@ -56,6 +59,8 @@ public class GroqLlmClient implements LlmClient {
       String model,
       String apiKey,
       URI endpointUri,
+      String baseUrl,
+      Map<String, String> environment,
       Duration connectTimeout,
       Duration requestTimeout,
       Integer maxTokens,
@@ -69,7 +74,7 @@ public class GroqLlmClient implements LlmClient {
             : provider.trim().toLowerCase(Locale.ROOT);
     this.model = (model == null || model.isBlank()) ? DEFAULT_MODEL : model.trim();
     this.apiKey = apiKey == null ? "" : apiKey.trim();
-    this.endpointUri = endpointUri != null ? endpointUri : resolveDefaultEndpointUri(this.provider);
+    this.endpointUri = resolveEndpointUri(endpointUri, baseUrl, this.provider);
     Duration effectiveConnectTimeout =
         connectTimeout != null ? connectTimeout : DEFAULT_CONNECT_TIMEOUT;
     this.requestTimeout = requestTimeout != null ? requestTimeout : DEFAULT_REQUEST_TIMEOUT;
@@ -77,10 +82,11 @@ public class GroqLlmClient implements LlmClient {
     this.maxRetries = maxRetries != null ? Math.max(maxRetries, 0) : DEFAULT_MAX_RETRIES;
     this.initialBackoffMs =
         initialBackoffMs != null ? Math.max(initialBackoffMs, 10L) : DEFAULT_INITIAL_BACKOFF_MS;
+    Map<String, String> effectiveEnv = environment != null ? environment : System.getenv();
     this.httpClient =
         httpClient != null
             ? httpClient
-            : HttpClient.newBuilder().connectTimeout(effectiveConnectTimeout).build();
+            : buildDefaultHttpClient(effectiveConnectTimeout, this.endpointUri, effectiveEnv);
     this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
   }
 
@@ -326,6 +332,87 @@ public class GroqLlmClient implements LlmClient {
 
   private static int elapsedMillis(long startNanos) {
     return (int) Duration.ofNanos(Math.max(System.nanoTime() - startNanos, 0L)).toMillis();
+  }
+
+  URI resolvedEndpointUri() {
+    return endpointUri;
+  }
+
+  private static URI resolveEndpointUri(URI explicitUri, String baseUrl, String providerName) {
+    if (explicitUri != null) {
+      return explicitUri;
+    }
+    if (baseUrl != null && !baseUrl.isBlank()) {
+      String trimmed = baseUrl.trim();
+      while (trimmed.endsWith("/")) {
+        trimmed = trimmed.substring(0, trimmed.length() - 1);
+      }
+      if (trimmed.endsWith("/chat/completions")) {
+        return URI.create(trimmed);
+      }
+      return URI.create(trimmed + "/chat/completions");
+    }
+    return resolveDefaultEndpointUri(providerName);
+  }
+
+  private static HttpClient buildDefaultHttpClient(
+      Duration connectTimeout, URI targetUri, Map<String, String> env) {
+    HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(connectTimeout);
+    InetSocketAddress proxyAddress = resolveProxyAddress(targetUri, env);
+    if (proxyAddress != null) {
+      builder.proxy(ProxySelector.of(proxyAddress));
+    }
+    return builder.build();
+  }
+
+  static InetSocketAddress resolveProxyAddress(URI targetUri, Map<String, String> env) {
+    if (targetUri == null || env == null || env.isEmpty()) {
+      return null;
+    }
+    String targetHost = targetUri.getHost();
+    if (targetHost == null
+        || "localhost".equalsIgnoreCase(targetHost)
+        || "127.0.0.1".equals(targetHost)
+        || "::1".equals(targetHost)
+        || "[::1]".equals(targetHost)) {
+      return null;
+    }
+    boolean isHttps = "https".equalsIgnoreCase(targetUri.getScheme());
+    String rawProxy =
+        isHttps
+            ? firstNonBlank(
+                env.get("HTTPS_PROXY"),
+                env.get("https_proxy"),
+                env.get("HTTP_PROXY"),
+                env.get("http_proxy"))
+            : firstNonBlank(env.get("HTTP_PROXY"), env.get("http_proxy"));
+    if (rawProxy == null) {
+      return null;
+    }
+    String candidate = rawProxy.contains("://") ? rawProxy : "http://" + rawProxy;
+    try {
+      URI proxyUri = URI.create(candidate);
+      String proxyHost = proxyUri.getHost();
+      int proxyPort = proxyUri.getPort();
+      if (proxyHost == null || proxyHost.isBlank()) {
+        return null;
+      }
+      if (proxyPort <= 0) {
+        proxyPort = "https".equalsIgnoreCase(proxyUri.getScheme()) ? 443 : 8080;
+      }
+      return new InetSocketAddress(proxyHost, proxyPort);
+    } catch (IllegalArgumentException ex) {
+      return null;
+    }
+  }
+
+  private static String firstNonBlank(String... values) {
+    for (String v : values) {
+      if (v != null && !v.isBlank()) {
+        return v.trim();
+      }
+    }
+    return null;
   }
 
   private static URI resolveDefaultEndpointUri(String providerName) {

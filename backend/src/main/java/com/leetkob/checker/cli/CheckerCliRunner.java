@@ -33,7 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 @AllArgsConstructor
 public class CheckerCliRunner {
 
-  public static final BigDecimal DEFAULT_BUDGET_USD = new BigDecimal("0.500000");
+  public static final BigDecimal DEFAULT_BUDGET_USD = new BigDecimal("2.000000");
 
   @Builder.Default private final DatasetLoader datasetLoader = new DatasetLoader();
 
@@ -129,6 +129,8 @@ public class CheckerCliRunner {
         .provider(env.getOrDefault("MODEL_PROVIDER", GroqLlmClient.DEFAULT_PROVIDER))
         .model(env.getOrDefault("MODEL_NAME", GroqLlmClient.DEFAULT_MODEL))
         .apiKey(env.getOrDefault("MODEL_API_KEY", ""))
+        .baseUrl(env.getOrDefault("MODEL_BASE_URL", ""))
+        .environment(env)
         .build();
   }
 

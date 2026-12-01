@@ -69,9 +69,13 @@ public record CppScopeContext(
     return userDefinedFunctionNames.contains(symbolName);
   }
 
-  public boolean isShadowedByUserSymbol(String symbolName) {
+  public boolean isShadowedByUserTypeOrFunction(String symbolName) {
     return userDefinedFunctionNames.contains(symbolName)
-        || userDefinedTypeNames.contains(symbolName)
+        || userDefinedTypeNames.contains(symbolName);
+  }
+
+  public boolean isShadowedByUserSymbol(String symbolName) {
+    return isShadowedByUserTypeOrFunction(symbolName)
         || (userDefinedVariableNames != null && userDefinedVariableNames.contains(symbolName));
   }
 }
