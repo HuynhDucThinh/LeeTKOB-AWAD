@@ -9,6 +9,8 @@ public interface ReviewQueueService {
 
   ReviewQueuePageResponse getReviewQueue(int labId, int page, int size, CustomUserDetails taUser);
 
+  int ensurePassSamplingForLab(int labId);
+
   ReviewItemResponse submitDecision(
       int labId,
       int submissionId,

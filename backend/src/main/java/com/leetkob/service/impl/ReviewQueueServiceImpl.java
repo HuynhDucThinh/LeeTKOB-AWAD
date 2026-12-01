@@ -3,6 +3,7 @@ package com.leetkob.service.impl;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leetkob.checker.EvidenceLine;
+import com.leetkob.domain.ReviewQueueSampler;
 import com.leetkob.dto.publish.FieldErrorItem;
 import com.leetkob.dto.review.ReviewItemResponse;
 import com.leetkob.dto.review.ReviewQueuePageResponse;
@@ -27,6 +28,7 @@ import com.leetkob.security.CustomUserDetails;
 import com.leetkob.service.ReviewQueueService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,10 +53,11 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
   private final SubmissionRepository submissionRepository;
   private final LabConstraintRepository labConstraintRepository;
   private final PublicationRepository publicationRepository;
+  private final ReviewQueueSampler reviewQueueSampler;
   private final ObjectMapper objectMapper;
 
   @Override
-  @Transactional(readOnly = true)
+  @Transactional
   public ReviewQueuePageResponse getReviewQueue(
       int labId, int page, int size, CustomUserDetails taUser) {
     requireOwnedLab(labId, taUser);
@@ -69,6 +72,8 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
           List.of(FieldErrorItem.forParameter("size", "must be between 1 and 200")));
     }
 
+    ensurePassSamplingForLab(labId);
+
     List<ReviewItem> allItems = reviewItemRepository.findInQueueByLabId(labId);
     long total = allItems.size();
     int fromIndex = Math.min(page * size, allItems.size());
@@ -79,6 +84,39 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
     List<ReviewItemResponse> responses =
         pageSlice.stream().map(item -> toResponse(labId, item, constraintsById)).toList();
     return new ReviewQueuePageResponse(responses, total, page, size);
+  }
+
+  @Override
+  @Transactional
+  public int ensurePassSamplingForLab(int labId) {
+    List<ReviewItem> passItems = reviewItemRepository.findPassItemsByLabId(labId);
+    if (passItems.isEmpty()) {
+      return 0;
+    }
+
+    int alreadySampledCount = 0;
+    List<ReviewItem> unsampledCandidates = new ArrayList<>();
+    for (ReviewItem item : passItems) {
+      if (Boolean.TRUE.equals(item.getInQueue()) || Boolean.TRUE.equals(item.getSampledPass())) {
+        alreadySampledCount++;
+      } else {
+        unsampledCandidates.add(item);
+      }
+    }
+
+    List<ReviewItem> newlySelected =
+        reviewQueueSampler.selectAdditionalPassSamples(
+            unsampledCandidates, alreadySampledCount, passItems.size());
+    if (newlySelected.isEmpty()) {
+      return 0;
+    }
+
+    for (ReviewItem selected : newlySelected) {
+      selected.setInQueue(true);
+      selected.setSampledPass(true);
+    }
+    reviewItemRepository.saveAllAndFlush(newlySelected);
+    return newlySelected.size();
   }
 
   @Override

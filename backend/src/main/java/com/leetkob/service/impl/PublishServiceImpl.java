@@ -10,6 +10,7 @@ import com.leetkob.exception.problem.ProblemKind;
 import com.leetkob.repository.LabPublishRepository;
 import com.leetkob.security.publish.Principal;
 import com.leetkob.service.PublishService;
+import com.leetkob.service.ReviewQueueService;
 import jakarta.persistence.EntityExistsException;
 import jakarta.persistence.LockTimeoutException;
 import jakarta.persistence.PessimisticLockException;
@@ -45,6 +46,7 @@ public class PublishServiceImpl implements PublishService {
       DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
 
   private final LabPublishRepository labPublishRepository;
+  private final ReviewQueueService reviewQueueService;
   private final TransactionTemplate transactionTemplate;
   private final ObjectMapper objectMapper;
 
@@ -148,6 +150,8 @@ public class PublishServiceImpl implements PublishService {
     if (labPublishRepository.countPendingJudgeSubmissions(labId) > 0) {
       throw new ProblemException(ProblemKind.JUDGING_PENDING);
     }
+
+    reviewQueueService.ensurePassSamplingForLab(labId);
 
     if (labPublishRepository.countPendingReviewItems(labId) > 0) {
       throw new ProblemException(ProblemKind.REVIEWS_PENDING);
