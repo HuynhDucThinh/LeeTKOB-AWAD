@@ -317,6 +317,51 @@ class GuardrailsFakeModelUnitTest {
   }
 
   @Test
+  void g2MapsVerifiedLinesBackToOriginalCppAndRejectsPassWithFabricatedEvidence() {
+    String rawCpp =
+        """
+        // Header comment on line 1
+        int main() {
+            int s = 3 + 5; // inline comment on line 3
+            return s;
+        }
+        """;
+
+    // Case 1: Model cites stripped snippet "int s = 3 + 5;" on line 3 -> G2 accepts and maps back
+    // to original line 3
+    String validCited =
+        "{\"verdicts\":[{\"constraintId\":\"C_G2M\",\"verdict\":\"violation\","
+            + "\"evidence\":[{\"line\":3,\"text\":\"int s = 3 + 5;\"}]}]}";
+    ScriptedFakeLlmClient okClient = new ScriptedFakeLlmClient(payload -> okResponse(validCited));
+    DefaultConstraintCheckPipeline okPipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(okClient).build();
+
+    CheckPipelineResult mappedResult =
+        okPipeline.check(singleSemanticRequest("C_G2M", rawCpp, "5.0000"));
+    ConstraintVerdictResult mappedVerdict = mappedResult.verdicts().get(0);
+    assertEquals(CheckerConstants.VERDICT_VIOLATION, mappedVerdict.verdict());
+    assertEquals(CheckerConstants.SOURCE_LLM, mappedVerdict.source());
+    assertEquals(3, mappedVerdict.evidence().get(0).line());
+    assertEquals(
+        "int s = 3 + 5; // inline comment on line 3", mappedVerdict.evidence().get(0).text());
+
+    // Case 2: Even on a "pass" verdict, fabricated evidence line is rejected by G2 -> unsure
+    String passWithBadLine =
+        "{\"verdicts\":[{\"constraintId\":\"C_G2M\",\"verdict\":\"pass\","
+            + "\"evidence\":[{\"line\":99,\"text\":\"nonexistent();\"}]}]}";
+    ScriptedFakeLlmClient badPassClient =
+        new ScriptedFakeLlmClient(payload -> okResponse(passWithBadLine));
+    DefaultConstraintCheckPipeline badPassPipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(badPassClient).build();
+
+    CheckPipelineResult rejectedResult =
+        badPassPipeline.check(singleSemanticRequest("C_G2M", rawCpp, "5.0000"));
+    ConstraintVerdictResult rejectedVerdict = rejectedResult.verdicts().get(0);
+    assertEquals(CheckerConstants.VERDICT_UNSURE, rejectedVerdict.verdict());
+    assertEquals(CheckerConstants.REASON_EVIDENCE_MISMATCH, rejectedVerdict.guardrailReason());
+  }
+
+  @Test
   void g3TimeoutDowngradesToUnsureAndRecordsTimedOutAttempt() {
     ScriptedFakeLlmClient timeoutClient =
         new ScriptedFakeLlmClient(
