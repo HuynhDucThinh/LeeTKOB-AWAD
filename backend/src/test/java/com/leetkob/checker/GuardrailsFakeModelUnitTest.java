@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.leetkob.checker.llm.LlmClient;
 import com.leetkob.checker.llm.LlmPromptPayload;
+import com.leetkob.checker.llm.LlmProviderException;
 import com.leetkob.checker.llm.LlmRawResponse;
 import com.leetkob.checker.llm.LlmTimeoutException;
 import java.math.BigDecimal;
@@ -387,6 +388,32 @@ class GuardrailsFakeModelUnitTest {
     assertEquals(25015, logRecord.latencyMs());
     assertEquals(0, BigDecimal.ZERO.compareTo(logRecord.costUsd()));
     assertEquals(CheckerConstants.REASON_TIMEOUT, logRecord.guardrailReason());
+  }
+
+  @Test
+  void g3ProviderErrorDowngradesToUnsureWithoutThrowing() {
+    ScriptedFakeLlmClient errorClient =
+        new ScriptedFakeLlmClient(
+            payload -> {
+              throw new LlmProviderException(
+                  "groq", "llama-3.3-70b-versatile", 429, 320, "Rate limit exhausted");
+            });
+
+    DefaultConstraintCheckPipeline pipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(errorClient).build();
+
+    CheckPipelineResult result =
+        pipeline.check(singleSemanticRequest("C_G3P", "int main() { return 0; }", "5.0000"));
+
+    assertEquals(1, errorClient.callCount());
+    ConstraintVerdictResult verdict = result.verdicts().get(0);
+    assertEquals(CheckerConstants.VERDICT_UNSURE, verdict.verdict());
+    assertEquals(CheckerConstants.SOURCE_GUARDRAIL, verdict.source());
+    assertEquals(CheckerConstants.REASON_PROVIDER_ERROR, verdict.guardrailReason());
+    assertEquals(1, result.callLogs().size());
+    assertEquals(0, BigDecimal.ZERO.compareTo(result.callLogs().get(0).costUsd()));
+    assertEquals(
+        CheckerConstants.REASON_PROVIDER_ERROR, result.callLogs().get(0).guardrailReason());
   }
 
   @Test
