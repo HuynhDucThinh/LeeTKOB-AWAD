@@ -441,4 +441,103 @@ class GroqLlmClientUnitTest {
     assertTrue(payload.userPrompt().contains("<" + tag + ">\n1: #include <iostream>"));
     assertTrue(payload.userPrompt().contains("\n</" + tag + ">"));
   }
+
+  @Test
+  void parsesGroqRateLimitDurationsAndAppliesAdaptivePacingAnd429Recovery() throws Exception {
+    assertEquals(500L, GroqLlmClient.parseDurationMillis("500ms"));
+    assertEquals(7660L, GroqLlmClient.parseDurationMillis("7.66s"));
+    assertEquals(62500L, GroqLlmClient.parseDurationMillis("1m2.5s"));
+    assertEquals(12000L, GroqLlmClient.parseDurationMillis("12"));
+    assertEquals(-1L, GroqLlmClient.parseDurationMillis("invalid"));
+
+    AtomicInteger requestCount = new AtomicInteger(0);
+    AtomicReference<Long> secondCallStartMs = new AtomicReference<>(0L);
+    AtomicReference<Long> thirdCallStartMs = new AtomicReference<>(0L);
+
+    String okBody =
+        """
+        {
+          "id": "chatcmpl-rate-ok",
+          "model": "openai/gpt-oss-120b",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "{\\"verdicts\\":[{\\"constraintId\\":\\"C2\\",\\"verdict\\":\\"pass\\",\\"evidence\\":[]}]}"
+              }
+            }
+          ],
+          "usage": { "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120 }
+        }
+        """;
+
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/paced",
+        exchange -> {
+          int callNum = requestCount.incrementAndGet();
+          if (callNum == 1) {
+            byte[] err =
+                "{\"error\":{\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("x-ratelimit-reset-tokens", "50ms");
+            exchange.sendResponseHeaders(429, err.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+              os.write(err);
+            }
+            return;
+          }
+          if (callNum == 2) {
+            secondCallStartMs.set(System.currentTimeMillis());
+            exchange.getResponseHeaders().add("x-ratelimit-remaining-tokens", "500");
+            exchange.getResponseHeaders().add("x-ratelimit-reset-tokens", "80ms");
+          } else {
+            thirdCallStartMs.set(System.currentTimeMillis());
+          }
+          byte[] bytes = okBody.getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, bytes.length);
+          try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+          }
+        });
+    server.start();
+
+    try {
+      int port = server.getAddress().getPort();
+      GroqLlmClient client =
+          GroqLlmClient.builder()
+              .provider("groq")
+              .model("openai/gpt-oss-120b")
+              .apiKey("test-only-dummy-key")
+              .endpointUri(URI.create("http://127.0.0.1:" + port + "/paced"))
+              .initialBackoffMs(10L)
+              .objectMapper(objectMapper)
+              .build();
+
+      LlmPromptPayload payload =
+          LlmPromptPayload.builder()
+              .constraintId("C2")
+              .systemPrompt("Return JSON")
+              .userPrompt("Check C2")
+              .combinedSanitizedPrompt("Check C2")
+              .build();
+
+      // Call 1 hits 429 with x-ratelimit-reset-tokens=50ms and recovers on retry (callNum=2)
+      LlmRawResponse first = client.evaluateConstraint(payload);
+      assertTrue(first.rawContent().contains("\"pass\""));
+      assertEquals(2, requestCount.get());
+
+      // Call 2 sees low remaining tokens from previous 200 response and paces >= 80ms before call 3
+      LlmRawResponse second = client.evaluateConstraint(payload);
+      assertTrue(second.rawContent().contains("\"pass\""));
+      assertEquals(3, requestCount.get());
+      assertTrue(
+          thirdCallStartMs.get() - secondCallStartMs.get() >= 70L,
+          "Expected adaptive pacing wait before next call when remaining tokens are low");
+    } finally {
+      server.stop(0);
+    }
+  }
 }

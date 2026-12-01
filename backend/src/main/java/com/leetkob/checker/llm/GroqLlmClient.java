@@ -19,6 +19,9 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.Builder;
 
 /**
@@ -39,8 +42,12 @@ public class GroqLlmClient implements LlmClient {
   private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(15);
   private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(30);
   private static final int DEFAULT_MAX_TOKENS = 2048;
-  private static final int DEFAULT_MAX_RETRIES = 3;
+  private static final int DEFAULT_MAX_RETRIES = 6;
   private static final long DEFAULT_INITIAL_BACKOFF_MS = 2000L;
+  private static final long MAX_RETRY_DELAY_MS = 65_000L;
+  private static final int MIN_REMAINING_TOKENS_BEFORE_PACE = 2_000;
+  private static final Pattern DURATION_PART_PATTERN =
+      Pattern.compile("(\\d+(?:\\.\\d+)?)(ms|s|m|h)");
 
   private final String provider;
   private final String model;
@@ -52,6 +59,7 @@ public class GroqLlmClient implements LlmClient {
   private final long initialBackoffMs;
   private final HttpClient httpClient;
   private final ObjectMapper objectMapper;
+  private volatile long nextAllowedRequestNanos = 0L;
 
   @Builder
   public GroqLlmClient(
@@ -124,6 +132,8 @@ public class GroqLlmClient implements LlmClient {
             .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
             .build();
 
+    awaitRateLimitWindowIfNeeded();
+
     long startNanos = System.nanoTime();
     HttpResponse<String> response = null;
     for (int attempt = 0; attempt <= maxRetries; attempt++) {
@@ -179,7 +189,48 @@ public class GroqLlmClient implements LlmClient {
               + (errorCode.isEmpty() ? "" : " (" + errorCode + ")"));
     }
 
+    recordAdaptivePacingHint(response.headers());
     return parseCompletionResponse(response.body(), response.headers(), latencyMs);
+  }
+
+  private void awaitRateLimitWindowIfNeeded() {
+    long waitNanos = nextAllowedRequestNanos - System.nanoTime();
+    if (waitNanos <= 0L) {
+      return;
+    }
+    long waitMs = Math.min(TimeUnit.NANOSECONDS.toMillis(waitNanos) + 1L, MAX_RETRY_DELAY_MS);
+    try {
+      Thread.sleep(waitMs);
+    } catch (InterruptedException interruptedEx) {
+      Thread.currentThread().interrupt();
+      throw new LlmProviderException(
+          provider, model, 429, 0, "Interrupted during adaptive rate-limit pacing", interruptedEx);
+    }
+  }
+
+  private void recordAdaptivePacingHint(HttpHeaders headers) {
+    if (headers == null) {
+      return;
+    }
+    String remainingRaw = headers.firstValue("x-ratelimit-remaining-tokens").orElse("").trim();
+    if (remainingRaw.isEmpty()) {
+      return;
+    }
+    int remainingTokens;
+    try {
+      remainingTokens = Integer.parseInt(remainingRaw);
+    } catch (NumberFormatException ignore) {
+      return;
+    }
+    if (remainingTokens >= MIN_REMAINING_TOKENS_BEFORE_PACE) {
+      return;
+    }
+    long resetMs =
+        parseDurationMillis(headers.firstValue("x-ratelimit-reset-tokens").orElse("").trim());
+    if (resetMs > 0L) {
+      long boundedDelayMs = Math.min(resetMs + 250L, MAX_RETRY_DELAY_MS);
+      nextAllowedRequestNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(boundedDelayMs);
+    }
   }
 
   private void sleepBeforeRetry(
@@ -197,20 +248,57 @@ public class GroqLlmClient implements LlmClient {
 
   private long computeRetryDelayMs(HttpHeaders headers, int attempt) {
     if (headers != null) {
-      String retryAfter = headers.firstValue("retry-after").orElse("").trim();
-      if (!retryAfter.isEmpty()) {
-        try {
-          double seconds = Double.parseDouble(retryAfter);
-          if (seconds > 0) {
-            return Math.min(Math.round(seconds * 1000.0) + 250L, 20_000L);
-          }
-        } catch (NumberFormatException ignore) {
-          // fall back to exponential backoff
+      long retryAfterMs = parseDurationMillis(headers.firstValue("retry-after").orElse("").trim());
+      if (retryAfterMs > 0L) {
+        return Math.min(retryAfterMs + 250L, MAX_RETRY_DELAY_MS);
+      }
+      long resetTokensMs =
+          parseDurationMillis(headers.firstValue("x-ratelimit-reset-tokens").orElse("").trim());
+      if (resetTokensMs > 0L) {
+        return Math.min(resetTokensMs + 250L, MAX_RETRY_DELAY_MS);
+      }
+      long resetRequestsMs =
+          parseDurationMillis(headers.firstValue("x-ratelimit-reset-requests").orElse("").trim());
+      if (resetRequestsMs > 0L) {
+        return Math.min(resetRequestsMs + 250L, MAX_RETRY_DELAY_MS);
+      }
+    }
+    long exponential = initialBackoffMs * (1L << Math.min(attempt, 5));
+    return Math.min(exponential, MAX_RETRY_DELAY_MS);
+  }
+
+  static long parseDurationMillis(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return -1L;
+    }
+    String trimmed = raw.trim().toLowerCase(Locale.ROOT);
+    try {
+      double plainSeconds = Double.parseDouble(trimmed);
+      return plainSeconds > 0 ? Math.round(plainSeconds * 1000.0) : -1L;
+    } catch (NumberFormatException ignore) {
+      // Parse Go-style duration tokens such as "500ms", "7.66s", "1m2.5s"
+    }
+    Matcher matcher = DURATION_PART_PATTERN.matcher(trimmed);
+    double totalMs = 0.0;
+    int matchedChars = 0;
+    while (matcher.find()) {
+      double value = Double.parseDouble(matcher.group(1));
+      String unit = matcher.group(2);
+      matchedChars += matcher.end() - matcher.start();
+      switch (unit) {
+        case "ms" -> totalMs += value;
+        case "s" -> totalMs += value * 1000.0;
+        case "m" -> totalMs += value * 60_000.0;
+        case "h" -> totalMs += value * 3_600_000.0;
+        default -> {
+          return -1L;
         }
       }
     }
-    long exponential = initialBackoffMs * (1L << Math.min(attempt, 4));
-    return Math.min(exponential, 20_000L);
+    if (matchedChars != trimmed.length() || totalMs <= 0.0) {
+      return -1L;
+    }
+    return Math.round(totalMs);
   }
 
   private String extractSafeErrorSummary(String responseBody) {
