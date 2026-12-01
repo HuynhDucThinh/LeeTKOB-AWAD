@@ -1,0 +1,12 @@
+[
+  {
+    "id": "C1",
+    "text": "Do not use the standard stack container adapter or its header: `<stack>`, `std::stack`.",
+    "deduction": 3
+  },
+  {
+    "id": "C2",
+    "text": "Run in O(n) time using a monotonic buffer (pushing and popping each index or value at most once). Scanning rightward from each position with a nested O(n^2) search loop does not satisfy this constraint, whatever the function or variables are called.",
+    "deduction": 4
+  }
+]
