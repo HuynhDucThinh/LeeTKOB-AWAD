@@ -317,6 +317,86 @@ class ReviewQueueAndAppealsIntegrationTest {
   }
 
   @Test
+  void directPublishEnforcesHumanGateForOwnTaForeignTaAndStudentAndDrawsCeilTenPercentPassSample()
+      throws Exception {
+    // Seed 11 AC counted submissions with unqueued 'pass' verdicts (ceil(10% of 11) = 2)
+    for (int i = 0; i < 11; i++) {
+      int subId = 2001 + i;
+      User student =
+          createUser("pass-student-" + i + "@leetkob.edu", "Pass Student " + i, "student");
+      classMembershipRepository.ensureMember(10, student.getId(), "student");
+      jdbcTemplate.update(
+          "INSERT INTO submissions (id, lab_id, student_id, source_code, stripped_code, judge_status, score_tenths, passed_tests, total_tests, trace_id) "
+              + "VALUES (?, ?, ?, 'int main(){ return 0; }', 'int main(){ return 0; }', 'AC', 100, 5, 5, ?)",
+          subId,
+          labId,
+          student.getId(),
+          "tr-" + subId);
+      jdbcTemplate.update(
+          "INSERT INTO counted_submissions (id, lab_id, student_id, judge_status, score_tenths) "
+              + "VALUES (?, ?, ?, 'AC', 100)",
+          subId,
+          labId,
+          student.getId().toString());
+      jdbcTemplate.update(
+          "INSERT INTO review_items (submission_id, constraint_id, verdict, source, evidence_json, in_queue, sampled_pass, decision) "
+              + "VALUES (?, 'C2', 'pass', 'llm', '[]', FALSE, FALSE, NULL)",
+          subId);
+    }
+
+    // 1. Direct Publish by Student -> 403 forbidden
+    assertProblem(
+        send("POST", "/v1/labs/" + labId + "/publish", student1Token, "{}"),
+        403,
+        "forbidden",
+        "/v1/labs/" + labId + "/publish");
+
+    // 2. Direct Publish by Foreign TA (class 20) -> 404 not-found
+    assertProblem(
+        send("POST", "/v1/labs/" + labId + "/publish", ta2Token, "{}"),
+        404,
+        "not-found",
+        "/v1/labs/" + labId + "/publish");
+
+    // 3. Direct Publish by Own TA BEFORE opening review queue -> server draws ceil(10% of 11) = 2
+    //    sampled pass items and rejects with 409 reviews-pending
+    assertProblem(
+        send("POST", "/v1/labs/" + labId + "/publish", ta1Token, "{}"),
+        409,
+        "reviews-pending",
+        "/v1/labs/" + labId + "/publish");
+
+    // Verify review queue now contains exactly 2 sampled pass items (idempotent across calls)
+    HttpResponse<String> queueResp =
+        send("GET", "/v1/labs/" + labId + "/review-queue", ta1Token, null);
+    assertEquals(200, queueResp.statusCode());
+    JsonNode queue = objectMapper.readTree(queueResp.body());
+    assertEquals(2, queue.get("total").asInt());
+    assertEquals(2, queue.get("items").size());
+
+    // Decide both sampled pass items
+    for (JsonNode item : queue.get("items")) {
+      assertTrue(item.get("sampledPass").asBoolean());
+      int subId = item.get("submissionId").asInt();
+      String cid = item.get("constraintId").asText();
+      HttpResponse<String> decideResp =
+          send(
+              "PUT",
+              "/v1/labs/" + labId + "/review-queue/" + subId + "/" + cid,
+              ta1Token,
+              "{\"decision\":\"pass\"}");
+      assertEquals(200, decideResp.statusCode());
+    }
+
+    // Now Publish succeeds (unsampled passes do not block publish)
+    HttpResponse<String> publishResp =
+        send("POST", "/v1/labs/" + labId + "/publish", ta1Token, "{}");
+    assertEquals(200, publishResp.statusCode());
+    JsonNode receipt = objectMapper.readTree(publishResp.body());
+    assertEquals("published", receipt.get("status").asText());
+  }
+
+  @Test
   void appealsEnforceA1BeforePublishA2OwnershipAndA3AcceptedUpdatesPublishedMarks()
       throws Exception {
     // A1: Appeal before publish -> 409 appeal-before-publish
