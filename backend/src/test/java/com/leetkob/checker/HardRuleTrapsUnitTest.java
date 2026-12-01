@@ -191,4 +191,56 @@ class HardRuleTrapsUnitTest {
     assertFalse(hardRuleChecker.isBanListConstraint(semanticConstraint));
     assertTrue(hardRuleChecker.evaluate(semanticConstraint, compliantCode).isEmpty());
   }
+
+  @Test
+  void templateTypedLocalVariableShadowsStdSymbolWhileBannedTemplateInstantiationStillFires() {
+    ConstraintSpec banStdStack =
+        ConstraintSpec.builder()
+            .constraintId("C1")
+            .type("hard")
+            .description(
+                "Do not use the standard stack container adapter or its header: `<stack>`, `std::stack`.")
+            .deductionTenths(30)
+            .build();
+
+    String compliantVectorNamedStack =
+        String.join(
+            "\n",
+            "#include <iostream>",
+            "#include <vector>",
+            "using namespace std;",
+            "void helper(const vector<long long>& stack) {",
+            "  if (!stack.empty()) cout << stack[0];",
+            "}",
+            "int main() {",
+            "  vector<int> stack;",
+            "  stack.push_back(42);",
+            "  return stack.back();",
+            "}");
+
+    Optional<ConstraintVerdictResult> trapVerdict =
+        hardRuleChecker.evaluate(banStdStack, compliantVectorNamedStack);
+    assertTrue(trapVerdict.isPresent());
+    assertEquals(CheckerConstants.VERDICT_PASS, trapVerdict.get().verdict());
+    assertTrue(trapVerdict.get().evidence().isEmpty());
+
+    String violatingSameNamedStack =
+        String.join(
+            "\n",
+            "#include <bits/stdc++.h>",
+            "using namespace std;",
+            "int main() {",
+            "  stack<int> stack;",
+            "  stack.push(1);",
+            "  return 0;",
+            "}");
+
+    Optional<ConstraintVerdictResult> violationVerdict =
+        hardRuleChecker.evaluate(banStdStack, violatingSameNamedStack);
+    assertTrue(violationVerdict.isPresent());
+    assertEquals(CheckerConstants.VERDICT_VIOLATION, violationVerdict.get().verdict());
+    assertEquals(1, violationVerdict.get().evidence().size());
+    assertEquals(4, violationVerdict.get().evidence().getFirst().line());
+    assertEquals("stack<int> stack;", violationVerdict.get().evidence().getFirst().text());
+  }
 }

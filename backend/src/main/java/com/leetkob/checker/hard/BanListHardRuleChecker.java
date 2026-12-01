@@ -187,8 +187,12 @@ public class BanListHardRuleChecker {
       } else if (explicit.leadingGlobalScope()) {
         matches = false;
       } else {
+        boolean shadowed =
+            isTemplateInstantiationTarget(tokens, tokenIndex)
+                ? scopeContext.isShadowedByUserTypeOrFunction(bannedSymbol)
+                : scopeContext.isShadowedByUserSymbol(bannedSymbol);
         matches =
-            !scopeContext.isShadowedByUserSymbol(bannedSymbol)
+            !shadowed
                 && !isPrimitiveTypedVariableName(tokens, tokenIndex)
                 && scopeContext.isImportedSymbol(targetNamespacePath, bannedSymbol);
       }
@@ -241,9 +245,11 @@ public class BanListHardRuleChecker {
             scopeContext.expandQualifiers(explicit.qualifiers(), explicit.leadingGlobalScope());
         matches = !expanded.isEmpty() && "std".equals(expanded.get(0));
       } else {
-        matches =
-            !scopeContext.isShadowedByUserSymbol(bannedSymbol)
-                && !isPrimitiveTypedVariableName(tokens, tokenIndex);
+        boolean shadowed =
+            isTemplateInstantiationTarget(tokens, tokenIndex)
+                ? scopeContext.isShadowedByUserTypeOrFunction(bannedSymbol)
+                : scopeContext.isShadowedByUserSymbol(bannedSymbol);
+        matches = !shadowed && !isPrimitiveTypedVariableName(tokens, tokenIndex);
       }
 
       if (matches) {
@@ -276,6 +282,33 @@ public class BanListHardRuleChecker {
 
   private static boolean isMemberAccessTarget(List<CppToken> tokens, int tokenIndex) {
     return tokenIndex >= 1 && tokens.get(tokenIndex - 1).kind() == CppTokenKind.MEMBER_ACCESS;
+  }
+
+  private static boolean isTemplateInstantiationTarget(List<CppToken> tokens, int tokenIndex) {
+    if (tokenIndex + 2 >= tokens.size()
+        || tokens.get(tokenIndex + 1).kind() != CppTokenKind.LEFT_ANGLE) {
+      return false;
+    }
+    int depth = 0;
+    for (int i = tokenIndex + 1; i < tokens.size(); i++) {
+      CppTokenKind kind = tokens.get(i).kind();
+      if (kind == CppTokenKind.LEFT_ANGLE) {
+        depth++;
+      } else if (kind == CppTokenKind.RIGHT_ANGLE) {
+        depth--;
+        if (depth == 0) {
+          return i + 1 < tokens.size()
+              && (tokens.get(i + 1).kind() == CppTokenKind.IDENTIFIER
+                  || tokens.get(i + 1).kind() == CppTokenKind.LEFT_PAREN
+                  || tokens.get(i + 1).kind() == CppTokenKind.LEFT_BRACE);
+        }
+      } else if (kind == CppTokenKind.SEMICOLON
+          || kind == CppTokenKind.LEFT_BRACE
+          || kind == CppTokenKind.RIGHT_BRACE) {
+        return false;
+      }
+    }
+    return false;
   }
 
   private static boolean isPrimitiveTypedVariableName(List<CppToken> tokens, int tokenIndex) {
