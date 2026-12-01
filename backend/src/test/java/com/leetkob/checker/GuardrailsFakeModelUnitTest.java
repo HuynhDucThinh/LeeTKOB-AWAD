@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leetkob.checker.guardrail.ResponseSchemaValidator;
+import com.leetkob.checker.guardrail.SchemaValidationOutcome;
 import com.leetkob.checker.llm.LlmClient;
 import com.leetkob.checker.llm.LlmPromptPayload;
 import com.leetkob.checker.llm.LlmProviderException;
@@ -587,6 +591,21 @@ class GuardrailsFakeModelUnitTest {
     assertEquals(3, verdict.evidence().get(0).line());
     assertEquals("for (int j = 0; j < 10; ++j) {}", verdict.evidence().get(0).text());
     assertEquals(35, spec.deductionTenths());
+
+    // Verify neither ParsedConstraintVerdict nor ConstraintVerdictResult exposes deduction/score
+    ObjectMapper mapper = new ObjectMapper();
+    JsonNode verdictTree = mapper.valueToTree(verdict);
+    assertFalse(verdictTree.has("deduction"));
+    assertFalse(verdictTree.has("deductionTenths"));
+    assertFalse(verdictTree.has("score"));
+
+    SchemaValidationOutcome directOutcome =
+        new ResponseSchemaValidator().validate(modelJsonWithInventedDeduction, "NO_QUADRATIC");
+    assertTrue(directOutcome.valid());
+    JsonNode parsedTree = mapper.valueToTree(directOutcome.parsedVerdict());
+    assertFalse(parsedTree.has("deduction"));
+    assertFalse(parsedTree.has("deductionTenths"));
+    assertFalse(parsedTree.has("score"));
   }
 
   private static CheckRequest singleSemanticRequest(
