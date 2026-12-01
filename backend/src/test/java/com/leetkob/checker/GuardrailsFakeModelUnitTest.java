@@ -489,6 +489,42 @@ class GuardrailsFakeModelUnitTest {
   }
 
   @Test
+  void g4NullRemainingBudgetFailsClosedWithZeroLlmCalls() {
+    ScriptedFakeLlmClient nullBudgetClient =
+        new ScriptedFakeLlmClient(
+            payload -> {
+              throw new AssertionError("Must not call LLM when remainingBudgetUsd is null");
+            });
+    DefaultConstraintCheckPipeline pipeline =
+        DefaultConstraintCheckPipeline.builder().llmClient(nullBudgetClient).build();
+
+    CheckPipelineResult result =
+        pipeline.check(
+            CheckRequest.builder()
+                .solutionKey("sol-null-cap")
+                .statementMd(SAMPLE_STATEMENT)
+                .sourceCode("int main() { return 0; }")
+                .constraints(
+                    List.of(
+                        ConstraintSpec.builder()
+                            .constraintId("C_NULL_CAP")
+                            .type("semantic")
+                            .description("Must use divide-and-conquer.")
+                            .deductionTenths(25)
+                            .build()))
+                .remainingBudgetUsd(null)
+                .modelOff(false)
+                .build());
+
+    assertEquals(0, nullBudgetClient.callCount());
+    assertTrue(result.callLogs().isEmpty());
+    assertEquals(CheckerConstants.VERDICT_UNSURE, result.verdicts().get(0).verdict());
+    assertEquals(CheckerConstants.SOURCE_GUARDRAIL, result.verdicts().get(0).source());
+    assertEquals(
+        CheckerConstants.REASON_COST_CAP_EXCEEDED, result.verdicts().get(0).guardrailReason());
+  }
+
+  @Test
   void g5ModelInventedDeductionFieldsAreIgnoredWhileGroundedViolationSucceeds() {
     String sourceCode =
         """
