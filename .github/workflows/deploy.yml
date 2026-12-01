@@ -9,7 +9,7 @@ on:
       deploy_tag:
         description: 'Release tag hiển thị ở /v1/version (VD: pa3, pa4, pa5)'
         required: false
-        default: 'pa3'
+        default: 'pa4'
 
 permissions:
   contents: read
@@ -143,7 +143,7 @@ jobs:
           GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
           GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
           IMAGE_TAG: ${{ github.sha }}
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.deploy_tag || 'pa3' }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.deploy_tag || 'pa4' }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}

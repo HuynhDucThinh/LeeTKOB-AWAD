@@ -33,5 +33,15 @@ public interface ReviewItemRepository extends JpaRepository<ReviewItem, ReviewIt
       """)
   List<ReviewItem> findInQueueByLabId(@Param("labId") int labId);
 
+  @Query(
+      """
+      SELECT r
+      FROM ReviewItem r
+      JOIN CountedSubmission s ON s.id = r.id.submissionId
+      WHERE s.labId = :labId AND r.verdict = 'pass'
+      ORDER BY r.id.submissionId ASC, r.id.constraintId ASC
+      """)
+  List<ReviewItem> findPassItemsByLabId(@Param("labId") int labId);
+
   List<ReviewItem> findByIdSubmissionId(int submissionId);
 }

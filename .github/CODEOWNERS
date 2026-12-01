@@ -1,0 +1,5 @@
+# Require human review from team code owners before changing tests, CI/CD, eval data, or API contracts
+/backend/src/test/ @HuynhDucThinh @dorayakiiiiz @otis275
+/.github/ @HuynhDucThinh @dorayakiiiiz @otis275
+/eval/ @HuynhDucThinh @dorayakiiiiz @otis275
+/docs/contract/ @HuynhDucThinh @dorayakiiiiz @otis275
