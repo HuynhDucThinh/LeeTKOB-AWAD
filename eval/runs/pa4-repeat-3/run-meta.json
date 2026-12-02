@@ -1,0 +1,33 @@
+{
+  "runIndex": 3,
+  "measuredCheckerCommit": "6b45b21",
+  "dataset": "eval/dev",
+  "solutions": 47,
+  "pairs": 102,
+  "hardRulePairsDecidedWithZeroModelCalls": 55,
+  "semanticModelAttempts": 47,
+  "completedCallsWithProviderRequestId": 47,
+  "guardrailFallbacks": {
+    "schema_invalid": 1
+  },
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "pricingPerMillionTokensUsd": {
+    "prompt": 0.15,
+    "completion": 0.6
+  },
+  "totalPromptTokens": 57272,
+  "totalCompletionTokens": 13769,
+  "totalCostUsd": 0.016856,
+  "metrics": {
+    "wrongfulDeductions": 0,
+    "recall": 0.972972972972973,
+    "caughtViolations": 36,
+    "totalViolations": 37,
+    "unsureCount": 1,
+    "unsureRate": 0.00980392156862745,
+    "evalExitCode": 0,
+    "status": "PASS"
+  },
+  "executedAt": "2026-12-02T05:42:17.121Z"
+}

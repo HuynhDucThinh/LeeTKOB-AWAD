@@ -1,22 +1,25 @@
-# LeeTKOB — Cột mốc `PA#3`: C++ Sandbox, Hard Rules, Semantic LLM Checker & Human Review Gate
+# LeeTKOB — Cột mốc `PA#4`: Eval Gate CI, Guardrails `G1–G5`, Human Review Gate & Held-out Checker
 
 **Môn học:** CSC13114 — Lập trình Web Nâng cao (Năm học 2026–2027)  
 **Nhóm thực hiện (`23120197-23120199-23120228`):**
-- **Trà Văn Sỹ** — MSSV: `23120197` (Admin/Classes/Labs `T1`, Review Queue `H1–H3`, Pass Sampler 10%, Publish & Appeals `A1–A3`)
-- **Huỳnh Đức Thịnh** — MSSV: `23120199` (C++ Stripper + Line Map, Syntax-Aware Hard Rules `D1`, Groq LLM + Call Logger, Guardrails `G1–G5`, Checker CLI `MODEL_OFF=1` + `checker/Dockerfile` + Eval)
-- **Lê Trung Thành Đạt** — MSSV: `23120228` (Durable Queue `Q1`, `JudgeWorker`, Submissions API + SSE, C++ Docker Sandbox `M1–M9`)
+- **Trà Văn Sỹ** — MSSV: `23120197` (Admin/Classes/Labs `T1`, Review Queue `H1–H3`, Random `ceil(10%)` Pass Sampler, Publish & Appeals `A1–A3`, CI `eval-gate` & `PA4.md`)
+- **Huỳnh Đức Thịnh** — MSSV: `23120199` (C++ Stripper + Line Map, Syntax-Aware Hard Rules `D1`, Groq LLM + Proxy/TPM Pacing, Checker CLI `MODEL_OFF=1` + `checker/Dockerfile`, Custom Dataset & Repeated Eval Runs)
+- **Lê Trung Thành Đạt** — MSSV: `23120228` (Durable Queue `Q1`, `JudgeWorker`, Submissions API + SSE, C++ Docker Sandbox `M1–M9`, Guardrails `G1–G5` Mutation Audit & Red-Team)
 
 **LeeTKOB** là nền tảng chấm bài C++ và hỗ trợ trợ giảng (TA) kiểm duyệt ràng buộc cú pháp & thuật toán trước khi công bố điểm chính thức:
 1. Sinh viên nộp bài C++ → đẩy vào hàng đợi bền vững `judge_jobs` (`FOR UPDATE SKIP LOCKED`) → tiến trình `JudgeWorker` biên dịch và chạy test trong **Docker C++ Sandbox cô lập 9 lớp (`M1–M9`)**.
 2. Bài đạt `AC` đi qua **bộ xóa comment + ẩn danh PII bảo toàn số dòng 1-based**, xét **Syntax-Aware Hard Rules** trước (`0` lời gọi LLM cho các lệnh cấm `"Do not use"` / `"Do not call"`), sau đó gọi **Groq `openai/gpt-oss-120b`** kèm **5 hàng rào bảo vệ (`G1–G5`)** cho các ràng buộc ngữ nghĩa (`semantic`).
-3. **Tuân thủ tuyệt đối Syllabus Rule:** Không có bất kỳ kết luận nào của máy tự động trừ điểm sinh viên. Mọi kết luận (`violation`, `unsure`, cùng `10%` mẫu `pass` kiểm định) chỉ đi vào **TA Review Queue**; trước khi công bố điểm, sinh viên chỉ thấy trạng thái chấm chức năng (`AC`/`WA`/`TLE`/`MLE`/`RE`/`CE`, `testCasesPassed`/`testCasesTotal`) và hoàn toàn không thấy `constraint_verdicts`, `deduction` hay `evidence`, đồng thời bị chặn gửi phúc khảo (`409 appeal-before-publish`) cho tới khi TA phụ trách lớp (`FAQ-01`) duyệt hết hàng đợi (`FAQ-09`) qua thời hạn nộp bài (`FAQ-12`) và bấm **Publish Marks** (theo [FAQ chính thức của nhóm Product Owners — `FAQ-01`, `FAQ-02`, `FAQ-09`, `FAQ-12`](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md)).
+3. **Tuân thủ tuyệt đối Syllabus Rule:** Không có bất kỳ kết luận nào của máy tự động trừ điểm sinh viên. Mọi kết luận (`violation`, `unsure`, cùng mẫu ngẫu nhiên **`ceil(10%)`** các `pass` do server tự rút) chỉ đi vào **TA Review Queue**; trước khi công bố điểm, sinh viên chỉ thấy trạng thái chấm chức năng (`AC`/`WA`/`TLE`/`MLE`/`RE`/`CE`, `testCasesPassed`/`testCasesTotal`) và hoàn toàn không thấy `constraint_verdicts`, `deduction` hay `evidence`, đồng thời bị chặn gửi phúc khảo (`409 appeal-before-publish`) cho tới khi TA phụ trách lớp (`FAQ-01`) duyệt hết hàng đợi (`FAQ-09`) qua thời hạn nộp bài (`FAQ-12`) và bấm **Publish Marks** (theo [FAQ chính thức của nhóm Product Owners — `FAQ-01`, `FAQ-02`, `FAQ-09`, `FAQ-12`](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md)).
 
 **Tài liệu trọng tâm trong Repository:**
-- Tóm tắt bàn giao `PA#3` (tài khoản mẫu, lệnh CLI/Docker, đường dẫn báo cáo eval): [`PA3.md`](PA3.md)
+- Hồ sơ bàn giao `PA#4` (CI `eval-gate`, PR chặn merge, 3 repeated runs, *Where we stop it*, model host Held-out): [`PA4.md`](PA4.md)
+- Báo cáo Red-Team (`PA#4` Criterion 5): [`docs/red-team/23120197-23120199-23120228.md`](docs/red-team/23120197-23120199-23120228.md)
+- Báo cáo tự đánh giá cột mốc `PA#4`: [`SELF_ASSESSMENT_REPORT.md`](SELF_ASSESSMENT_REPORT.md)
+- Tóm tắt bàn giao `PA#3` (tài khoản kiểm thử trên `https://leetkob.duckdns.org`, video nghiệm thu): [`PA3.md`](PA3.md)
 - Hướng dẫn khởi chạy Database, Backend, Sandbox & Frontend: [`docs/README_RUN.md`](docs/README_RUN.md)
 - Quy tắc làm việc cho AI Agent & Phân quyền 3 tầng: [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`docs/permissions.md`](docs/permissions.md)
 - Hợp đồng API công bố điểm (`POST /v1/labs/{labId}/publish`): [`docs/contract/publish-lab.md`](docs/contract/publish-lab.md)
-- Nhật ký cộng tác với AI (`A01`–`A24`): [`AI-LOG.md`](AI-LOG.md)
+- Nhật ký cộng tác với AI (`A01`–`A30`): [`AI-LOG.md`](AI-LOG.md)
 
 ---
 
@@ -43,7 +46,7 @@ Bộ kiểm tra ràng buộc dòng lệnh (`com.leetkob.checker.cli.CheckerCliMa
 ### 2.1. Build Docker Image cho Checker CLI
 
 ```sh
-docker build -f checker/Dockerfile -t leetkob-checker:pa3 .
+docker build -f checker/Dockerfile -t leetkob-checker:pa4 .
 ```
 
 ### 2.2. Chạy Offline với Công tắc `MODEL_OFF=1` (Không mạng, Chỉ chạy Hard Rules)
@@ -52,9 +55,10 @@ Khi `MODEL_OFF=1`, CLI **không khởi tạo `LlmClient` và không mở bất k
 
 ```sh
 # Linux / macOS
-docker run --rm --network none --memory=512m --pids-limit=64 -e MODEL_OFF=1 \
+mkdir -p tmp-out
+docker run --rm --user "$(id -u):$(id -g)" --network none --memory=512m --pids-limit=64 -e MODEL_OFF=1 \
   -v "$(pwd)/eval/dev:/dataset:ro" -v "$(pwd)/tmp-out:/out" \
-  leetkob-checker:pa3 /dataset /out/predictions.jsonl
+  leetkob-checker:pa4 /dataset /out/predictions.jsonl
 
 node eval/dev/eval.mjs --data eval/dev --predictions tmp-out/predictions.jsonl
 ```
@@ -63,14 +67,35 @@ node eval/dev/eval.mjs --data eval/dev --predictions tmp-out/predictions.jsonl
 # Windows PowerShell
 docker run --rm --network none --memory=512m --pids-limit=64 -e MODEL_OFF=1 `
   -v "${PWD}\eval\dev:/dataset:ro" -v "${PWD}\tmp-out:/out" `
-  leetkob-checker:pa3 /dataset /out/predictions.jsonl
+  leetkob-checker:pa4 /dataset /out/predictions.jsonl
 
 node eval/dev/eval.mjs --data eval/dev --predictions tmp-out/predictions.jsonl
 ```
 
-- **Kết quả kiểm chứng `MODEL_OFF=1` trên `eval/dev/` (102 cặp):** **`0` wrongful deductions** (`0/65`, bao gồm `0/14` trên toàn bộ nhóm bẫy `trap`), quyết định chính xác **`55/55` (`100%`)** cặp ban-list, `47/47` cặp semantic trả `unsure`, `eval.mjs` thoát mã `1` (không bao giờ trả `2`). *(Lưu ý trên Linux: image mặc định chạy quyền non-root `USER 10001:10001`; nếu thư mục `tmp-out` trên host chỉ cho phép UID hiện tại ghi, thêm `--user "$(id -u):$(id -g)"` vào lệnh `docker run`).*
+- **Kết quả kiểm chứng `MODEL_OFF=1` trên `eval/dev/` (102 cặp):** **`0` wrongful deductions** (`0/65`, bao gồm `0/14` trên toàn bộ nhóm bẫy `trap`), quyết định chính xác **`55/55` (`100%`)** cặp ban-list, `47/47` cặp semantic trả `unsure`, `eval.mjs` thoát mã `1` (không bao giờ trả `2`).
 
-### 2.3. Chạy CLI trực tiếp bằng JAR (Offline hoặc gọi Groq thật)
+### 2.3. Chạy Checker Docker Image cho Held-out Run (`marking.env` & Proxy `api.groq.com`)
+
+- **Model Host cần mở trên HTTP/HTTPS Proxy:** **`api.groq.com`** (HTTPS cổng `443`, endpoint `https://api.groq.com/openai/v1/chat/completions`; `GroqLlmClient` tự động đọc `HTTPS_PROXY` / `HTTP_PROXY` và `MODEL_BASE_URL` nếu môi trường chấm truyền vào).
+- **Biến cần có trong `marking.env`** *(đính kèm rời bên ngoài `.zip`, không bao giờ lưu trong Git)*:
+  ```sh
+  MODEL_OFF=0
+  MODEL_PROVIDER=groq
+  MODEL_NAME=openai/gpt-oss-120b
+  MODEL_API_KEY=<groq-api-key>
+  ```
+- **Lệnh chạy chuẩn trên Linux container của bộ chấm Held-out:**
+  ```sh
+  mkdir -p tmp-out
+  docker build -f checker/Dockerfile -t leetkob-checker:pa4 .
+  docker run --rm --user "$(id -u):$(id -g)" --env-file marking.env \
+    -v "$(pwd)/<heldout-dir>:/dataset:ro" -v "$(pwd)/tmp-out:/out" \
+    leetkob-checker:pa4 /dataset /out/predictions.jsonl
+
+  node eval/dev/eval.mjs --data <heldout-dir> --predictions tmp-out/predictions.jsonl
+  ```
+
+### 2.4. Chạy CLI trực tiếp bằng JAR (Offline hoặc gọi Groq thật)
 
 ```powershell
 # Build fat JAR tại backend/build/libs/checker-cli.jar
