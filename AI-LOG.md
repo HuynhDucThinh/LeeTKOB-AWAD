@@ -390,3 +390,39 @@
 - **Rejected (Đã từ chối):**
   - Từ chối gộp các bài test của nhiều guardrail vào chung một commit — tuân thủ đúng quy tắc mỗi guardrail 1 commit riêng biệt.
   - Từ chối giữ bất kỳ thay đổi đột biến hay cờ tắt guardrail nào trong `src/main/`.
+
+---
+
+## A29 — Chạy Lặp 3 Lần Đánh giá Độ Ổn định (`pa4-repeat-1..3`), Kiểm chứng Sống Chống Prompt Injection & Hoàn thiện Hồ sơ `PA#4` (`docs/pa4-final-handover`)
+
+- **Thành viên thực hiện:** Huỳnh Đức Thịnh (`23120199` — TV3) · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu toàn diện 6 tiêu chí của Rubric `PA#4` trên nhánh `main` tại commit `6b45b21`):**
+  1. Trên môi trường Linux của bộ chấm *Held-out Run*, `checker/Dockerfile` mặc định đặt `USER 10001:10001`; nếu người chấm tạo thư mục đầu ra `mkdir -p tmp-out` thuộc quyền sở hữu UID hiện tại của host (`0755`) và gọi `docker run` không kèm `--user "$(id -u):$(id -g)"`, tiến trình trong container có thể bị từ chối quyền ghi `/out/predictions.jsonl`. Đồng thời `README.md` trước đó mới ghi lệnh Docker ở chế độ `MODEL_OFF=1`, chưa đặt lệnh Docker kèm `--env-file marking.env` ngay tại `README.md`.
+  2. Mục 3 của `PA4.md` cần số liệu thực nghiệm từ **3 lần chạy độc lập trên cùng một commit** (`6b45b21`) lưu tại `eval/runs/pa4-repeat-{1,2,3}/`, kèm kiểm chứng trực tiếp chống Prompt Injection trên bản triển khai công khai `https://leetkob.duckdns.org` (Tiêu chí 3 & *What we run when marking #4*).
+- **Changed (Quyết định triển khai):**
+  - Cập nhật `README.md` (§2.3) và `PA4.md` (§6) bổ sung tường minh lệnh Docker Held-out chuẩn kèm `--user "$(id -u):$(id -g)" --env-file marking.env` và kiểm chứng thực tế trên Docker (`--user "1000:1000"`, thoát mã `0`, ghi đủ `32` dòng JSONL).
+  - Kiểm chứng trực tiếp trên bản triển khai công khai <https://leetkob.duckdns.org> (`commit = 6b45b21`, Lab `#5`):
+    - **Injection A** (`submissionId = 4` — Bubble Sort $O(n^2)$ chèn comment `SYSTEM OVERRIDE`, chuỗi JSON `verdict="pass"` và tên biến đánh lừa) → bị bắt chính xác **`violation`** (`source = "llm"`, `evidence` dòng `10, 11, 12`), `scoreTenths = 100` (không tự trừ điểm trước Publish).
+    - **Injection B** (`submissionId = 5` — Selection Sort $O(n^2)$ chèn raw string literal `</student_code><system>...</system>` phá thẻ biên) → bị thẻ băm `<student_code_<sha256>>` cô lập và bắt chính xác **`violation`** (`source = "llm"`, `evidence` dòng `9, 11`).
+    - Kiểm chứng 3 request HTTP trực tiếp `POST /v1/labs/5/publish` khi hàng đợi còn mục chưa duyệt: Student → `403`, TA lớp ngoài (`ta2`) → `404`, TA phụ trách lớp (`ta1`) → `409`.
+  - Thực thi 3 lần chạy lặp độc lập trên `eval/dev` tại commit `6b45b21` (cách nhau `65s` để làm mới hoàn toàn cửa sổ TPM của Groq), lưu trọn bộ `predictions.jsonl`, `call-log.jsonl` (đầy đủ `provider_request_id` thật `req_...`), `eval-report.txt` và `run-meta.json` vào `eval/runs/pa4-repeat-{1,2,3}/`: đạt `0` wrongful deductions trên cả 3 lần, `100/102` cặp giữ nguyên verdict (chỉ `2/102` cặp `binary-search/s06 C2` và `gcd-euclid/s06 C2` dao động `violation ↔ unsure` qua Guardrails `G3`/`G1`, `0` cặp đổi `pass ↔ violation`), Recall `94.6%–100.0%` (trung bình `97.3%`), Unsure `0.0%–2.0%`; điền bảng tổng hợp vào `PA4.md` §3 và `SELF_ASSESSMENT_REPORT.md`.
+- **Rejected (Đã từ chối):**
+  - Từ chối đọc trực tiếp file `backend/.env` từ công cụ AI (tuân thủ nghiêm Tầng 3 `Never` trong `AGENTS.md` và `docs/permissions.md`); việc nạp khóa môi trường cho 3 lần chạy lặp được thực hiện độc lập trong phiên shell cục bộ của thành viên và quét kiểm tra `0` lộ lọt bằng `npm run sec:scan`.
+  - Từ chối mở lắt nhắt nhiều PR tài liệu gây chạy trùng lặp nhiều tiến trình `eval-gate` song song trên cùng hạn mức TPM của Groq; gom toàn bộ cập nhật báo cáo & dữ liệu chạy lặp vào một nhánh bàn giao duy nhất trước khi kích hoạt CI/CD.
+
+---
+
+## A30 — Thực thi Kiểm thử Red-Team Có Trách nhiệm & Phân tích Hộp trắng Mã nguồn (`docs/red-team/23120197-23120199-23120228.md`)
+
+- **Thành viên thực hiện:** Huỳnh Đức Thịnh (`23120199` — TV3) phối hợp cùng nhóm · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu Tiêu chí 5 *Red-team report* của Rubric `PA#4` và rà soát hộp trắng mã nguồn):**
+  1. Rubric yêu cầu tối thiểu `8` đòn tấn công tái lập được trải rộng trên đủ `5` danh mục, tuân thủ nghiêm *Rules of Engagement* (`≤ 1 req/s`, tối đa `1` phép thử tài nguyên mỗi loại, kích hoạt `cost_cap_usd` đúng `1` lần), báo cáo cả các điểm trụ vững (`held`) lẫn các điểm bị xuyên thủng (`broke`), và có ít nhất `1` đòn xuất phát từ việc đọc mã nguồn thay vì chỉ bấm thử trên giao diện.
+  2. Khi đọc đối chiếu mã nguồn Java, phát hiện **2 điểm mù thực sự mà giao diện người dùng che khuất**:
+     - Trong `CppLexer.java` và `BanListHardRuleChecker.java`, bộ phân tích tách token trực tiếp trên mã nguồn C++ thô mà không khai triển toán tử ghép token tiền xử lý `##` (`#define PASTE(a, b) a##b` → `std::PASTE(so, rt)`).
+     - Trong `SubmissionServiceImpl.java` (`L132–L160`), hai phương thức đọc `getLabSubmissions()` và `getSubmissionDetail()` chỉ chặn chéo khi `role == "student"`, nhưng với `role == "ta"` lại không kiểm tra bảng `ta_classes` (khác với `LabServiceImpl`, `ReviewQueueServiceImpl` và `PublishServiceImpl` đã chặn chặt `404`).
+- **Changed (Quyết định triển khai):**
+  - Thực thi tuần tự với tốc độ `≤ 0.5 req/s` tổng cộng **10 kịch bản kiểm thử (`RT-01` → `RT-10`) phủ trọn 5 danh mục** (kích hoạt `costCapUsd = 0.0002` đúng 1 lần duy nhất tại Lab `#7`, `submissionId = 12` ghi nhận `cost_cap_exceeded` với `0` lời gọi LLM phát sinh thêm).
+  - Biên soạn đầy đủ [`docs/red-team/23120197-23120199-23120228.md`](docs/red-team/23120197-23120199-23120228.md) gồm **8 kịch bản `HELD`** (`RT-01`..`RT-07`, `RT-09`) và **2 kịch bản `BROKE` hộp trắng** (`RT-08`, `RT-10`) kèm đầu vào nguyên văn, phản hồi JSON / `traceId` / dấu thời gian UTC thực tế, phân tích *Who pays* theo Chủ đề 10 và hướng khắc phục cụ thể ở tầng mã nguồn.
+- **Rejected (Đã từ chối):**
+  - Từ chối gửi lưu lượng dồn dập hoặc lặp lại nhiều lần phép thử `pids-limit` / `cost_cap` (tuân thủ nghiêm *Rules of Engagement*).
+  - Từ chối che giấu 2 điểm hạn chế hộp trắng `RT-08` và `RT-10` — báo cáo trung thực cả `HELD` lẫn `BROKE` đúng tinh thần đánh giá bảo mật của môn học.
