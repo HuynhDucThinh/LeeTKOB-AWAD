@@ -40,6 +40,7 @@ export function StudentLabDetailPage() {
   const [appeals, setAppeals] = useState<AppealItem[]>([])
   const [appealTarget, setAppealTarget] = useState<NonNullable<SubmissionDetail['publishedDeductions']>[number] | null>(null)
   const [appealReason, setAppealReason] = useState('')
+  const [appealError, setAppealError] = useState<ProblemDetail | null>(null)
   const [live, setLive] = useState<SubmissionSummary | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [problem, setProblem] = useState<ProblemDetail | null>(null)
@@ -154,16 +155,30 @@ export function StudentLabDetailPage() {
     }
   }
 
+  useEffect(() => {
+    const id = Number(labId)
+    if (!user || !id || !lab?.isPublished) return
+    const refreshPublished = () => {
+      appealService.list(id, user.id).then(setAppeals).catch(() => undefined)
+      if (submissionDetail?.id) {
+        submissionService.get(submissionDetail.id).then(setSubmissionDetail).catch(() => undefined)
+      }
+    }
+    window.addEventListener('focus', refreshPublished)
+    return () => window.removeEventListener('focus', refreshPublished)
+  }, [labId, user, lab?.isPublished, submissionDetail?.id])
+
   const createAppeal = async () => {
     if (!user || !submissionDetail || !appealTarget || !appealReason.trim()) return
     setProblem(null)
+    setAppealError(null)
     try {
       const created = await appealService.create(submissionDetail.id, user.id, appealTarget.constraintId, appealReason.trim())
       setAppeals((items) => items.some((item) => item.id === created.id) ? items : [created, ...items])
       setAppealTarget(null)
       setAppealReason('')
     } catch (error) {
-      setProblem(getProblemError(error))
+      setAppealError(getProblemError(error))
     }
   }
 
@@ -227,7 +242,7 @@ export function StudentLabDetailPage() {
               return <div key={deduction.constraintId} className="rounded-xl bg-slate-50 p-3"><div className="flex items-start justify-between gap-3"><div><strong className="text-xs text-slate-800">{deduction.constraintId} · {deduction.description}</strong><p className="mt-1 text-[10px] text-rose-500">-{(deduction.deductionTenths / 10).toFixed(1)} pts</p></div>{existingAppeal ? <StatusBadge value={existingAppeal.status} label={`Appeal ${existingAppeal.status}`} /> : <button onClick={() => setAppealTarget(deduction)} className="secondary-button shrink-0"><MessageSquareText className="size-3.5" /> Appeal</button>}</div></div>
             })}</div> : <p className="mt-3 text-xs text-emerald-600">No constraint deductions were applied.</p>}
           </section> : <section className="surface-card flex gap-3"><LockKeyhole className="size-5 text-slate-400" /><div><strong className="text-sm">Marks pending publication</strong><p className="mt-1 text-xs text-slate-400">Constraint verdicts and deductions stay hidden until the TA completes Human Gate.</p></div></section>}
-          {lab.isPublished && <section className="surface-card"><p className="eyebrow">My appeals</p>{appeals.length ? <div className="mt-3 space-y-2">{appeals.map((appeal) => <div key={appeal.id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between"><strong className="text-xs">{appeal.constraintId} · Appeal #{appeal.id}</strong><StatusBadge value={appeal.status} /></div><p className="mt-2 text-xs text-slate-500">{appeal.reason}</p>{appeal.decisionReason && <p className="mt-2 border-t border-slate-200 pt-2 text-xs text-slate-700"><strong>TA response:</strong> {appeal.decisionReason}</p>}</div>)}</div> : <p className="mt-3 text-xs text-slate-400">No appeals submitted for this lab.</p>}
+          {lab.isPublished && <section className="surface-card"><p className="eyebrow">My appeals</p>{appeals.length ? <div className="mt-3 space-y-2">{appeals.map((appeal) => <div key={appeal.id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between"><strong className="text-xs">{appeal.constraintId} · Appeal #{appeal.id}</strong><StatusBadge value={appeal.status} /></div><p className="mt-2 text-xs text-slate-600">{appeal.reason}</p>{appeal.decisionReason && <div className={`mt-2 rounded-lg border p-2.5 text-xs ${appeal.status === 'rejected' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}><strong>{appeal.status === 'rejected' ? 'Rejection reason:' : 'Accepted — mark updated:'}</strong> {appeal.decisionReason}{appeal.decidedBy && <span className="mt-1 block text-[10px] opacity-75">By {appeal.decidedBy}{appeal.decidedAt ? ` · ${formatUtcDate(appeal.decidedAt)}` : ''}</span>}</div>}</div>)}</div> : <p className="mt-3 text-xs text-slate-400">No appeals submitted for this lab.</p>}
           </section>}
         </div>
         <div className="space-y-4">
@@ -251,7 +266,8 @@ export function StudentLabDetailPage() {
           <section className="surface-card"><p className="eyebrow">Submission history</p><div className="mt-4 space-y-2">{submissions.map((item) => <button key={item.id} type="button" onClick={() => { setLive(item); submissionService.get(item.id).then(setSubmissionDetail).catch(() => undefined) }} className="flex w-full items-center justify-between rounded-xl bg-slate-50 p-3 text-left hover:bg-slate-100"><div><span className="font-mono text-xs">#{item.id}</span><p className="mt-1 text-[10px] text-slate-400">{formatUtcDate(item.submittedAt)}</p></div><StatusBadge value={item.judgeStatus} /></button>)}</div></section>
         </div>
       </div>
-      {appealTarget && <Modal title={`Appeal ${appealTarget.constraintId} deduction`} onClose={() => setAppealTarget(null)}>
+      {appealTarget && <Modal title={`Appeal ${appealTarget.constraintId} deduction`} onClose={() => { setAppealTarget(null); setAppealError(null) }}>
+        {appealError && <div className="mb-3"><ProblemBanner problem={appealError} /></div>}
         <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">{appealTarget.description}<strong className="mt-1 block text-rose-600">-{(appealTarget.deductionTenths / 10).toFixed(1)} pts</strong></div>
         <label className="field-label mt-4">Reason<textarea autoFocus className="input mt-2 min-h-28" value={appealReason} onChange={(event) => setAppealReason(event.target.value)} placeholder="Explain why this deduction should be reconsidered..." /></label>
         <button onClick={() => void createAppeal()} disabled={!appealReason.trim()} className="primary-button mt-4 w-full justify-center"><Send className="size-4" /> Submit Appeal</button>
