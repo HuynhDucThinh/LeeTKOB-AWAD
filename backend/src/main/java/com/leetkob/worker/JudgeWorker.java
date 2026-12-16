@@ -22,6 +22,7 @@ import com.leetkob.entity.User;
 import com.leetkob.entity.id.ReviewItemId;
 import com.leetkob.observability.logging.RequestLoggingMdcFilter;
 import com.leetkob.observability.metrics.LeetKobMetrics;
+import com.leetkob.observability.tracing.LeetKobTracer;
 import com.leetkob.repository.CountedSubmissionRepository;
 import com.leetkob.repository.JudgeJobRepository;
 import com.leetkob.repository.LabConstraintRepository;
@@ -33,10 +34,16 @@ import com.leetkob.sandbox.SandboxRunResult;
 import com.leetkob.sandbox.SandboxRunner;
 import com.leetkob.sandbox.TestCaseSpec;
 import com.leetkob.service.SubmissionEventBroadcaster;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -90,6 +97,9 @@ public class JudgeWorker {
 
   @Autowired(required = false)
   private LeetKobMetrics leetKobMetrics;
+
+  @Autowired(required = false)
+  private LeetKobTracer leetKobTracer;
 
   @Value("${leetkob.role:all}")
   private String leetkobRole;
@@ -175,6 +185,9 @@ public class JudgeWorker {
       int submissionId,
       int labId,
       String traceId,
+      String traceParent,
+      Instant jobCreatedAt,
+      Instant jobClaimedAt,
       String labStatementMd,
       BigDecimal labCostCapUsd,
       java.util.UUID studentId,
@@ -204,27 +217,93 @@ public class JudgeWorker {
       return false;
     }
 
+    LeetKobTracer tracer = leetKobTracer != null ? leetKobTracer : LeetKobTracer.noop();
+    Context parentContext = tracer.extractParentContext(claimed.traceParent());
+    tracer.recordQueueWaitSpan(
+        parentContext,
+        claimed.jobCreatedAt(),
+        claimed.jobClaimedAt(),
+        claimed.submissionId(),
+        claimed.labId(),
+        claimed.jobId());
+
+    Span workerClaimSpan =
+        tracer
+            .spanBuilder("worker_claim")
+            .setParent(parentContext)
+            .setSpanKind(SpanKind.CONSUMER)
+            .setAttribute("submission.id", (long) claimed.submissionId())
+            .setAttribute("lab.id", (long) claimed.labId())
+            .setAttribute("job.id", claimed.jobId())
+            .startSpan();
+
     MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, String.valueOf(claimed.submissionId()));
     MDC.put(RequestLoggingMdcFilter.MDC_LAB_ID, String.valueOf(claimed.labId()));
     MDC.put(RequestLoggingMdcFilter.MDC_JOB_ID, String.valueOf(claimed.jobId()));
-    if (claimed.traceId() != null && !claimed.traceId().isBlank()) {
-      MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, claimed.traceId());
+    String resolvedTraceId =
+        workerClaimSpan.getSpanContext().isValid()
+            ? workerClaimSpan.getSpanContext().getTraceId()
+            : claimed.traceId();
+    if (resolvedTraceId != null && !resolvedTraceId.isBlank()) {
+      MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, resolvedTraceId);
     }
-    try {
+    if (workerClaimSpan.getSpanContext().isValid()) {
+      MDC.put("spanId", workerClaimSpan.getSpanContext().getSpanId());
+    }
+
+    try (Scope ignored = workerClaimSpan.makeCurrent()) {
       submissionEventBroadcaster.publish(claimed.runningEvent());
 
-      SandboxRunResult sandboxResult =
-          sandboxRunner.compileAndRun(claimed.sourceCode(), claimed.testSpecs());
+      SandboxRunResult sandboxResult = executeSandboxWithSpan(tracer, claimed);
 
       JudgeStatusSseEvent finalEvent =
           transactionTemplate.execute(status -> completeJob(claimed, sandboxResult));
       submissionEventBroadcaster.publish(finalEvent);
       return true;
+    } catch (RuntimeException ex) {
+      workerClaimSpan.recordException(ex);
+      workerClaimSpan.setStatus(StatusCode.ERROR, ex.getMessage());
+      throw ex;
     } finally {
+      workerClaimSpan.end();
       MDC.remove(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
       MDC.remove(RequestLoggingMdcFilter.MDC_LAB_ID);
       MDC.remove(RequestLoggingMdcFilter.MDC_JOB_ID);
       MDC.remove(RequestLoggingMdcFilter.MDC_TRACE_ID);
+      MDC.remove("spanId");
+    }
+  }
+
+  private SandboxRunResult executeSandboxWithSpan(LeetKobTracer tracer, ClaimedJob claimed) {
+    Span sandboxSpan =
+        tracer
+            .spanBuilder("sandbox_execute")
+            .setSpanKind(SpanKind.INTERNAL)
+            .setAttribute("submission.id", (long) claimed.submissionId())
+            .setAttribute("lab.id", (long) claimed.labId())
+            .setAttribute("sandbox.runner", sandboxRunner.getClass().getSimpleName())
+            .startSpan();
+    try (Scope ignored = sandboxSpan.makeCurrent()) {
+      SandboxRunResult result =
+          sandboxRunner.compileAndRun(claimed.sourceCode(), claimed.testSpecs());
+      if (result != null) {
+        if (result.judgeStatus() != null) {
+          sandboxSpan.setAttribute("sandbox.judge_status", result.judgeStatus());
+        }
+        sandboxSpan.setAttribute("sandbox.passed_tests", (long) result.passedTests());
+        sandboxSpan.setAttribute("sandbox.total_tests", (long) result.totalTests());
+        if (result.executionTimeMs() != null) {
+          sandboxSpan.setAttribute(
+              "sandbox.execution_time_ms", result.executionTimeMs().longValue());
+        }
+      }
+      return result;
+    } catch (RuntimeException ex) {
+      sandboxSpan.recordException(ex);
+      sandboxSpan.setStatus(StatusCode.ERROR, ex.getMessage());
+      throw ex;
+    } finally {
+      sandboxSpan.end();
     }
   }
 
@@ -263,8 +342,9 @@ public class JudgeWorker {
       MDC.remove(RequestLoggingMdcFilter.MDC_TRACE_ID);
     }
 
+    OffsetDateTime claimedAt = OffsetDateTime.now();
     job.setStatus("running");
-    job.setLockedAt(OffsetDateTime.now());
+    job.setLockedAt(claimedAt);
     job.setLockedBy("worker-" + Thread.currentThread().getName());
     submission.setJudgeStatus("running");
     judgeJobRepository.save(job);
@@ -296,11 +376,21 @@ public class JudgeWorker {
             submission.getScoreTenths(),
             null);
 
+    Instant enqueuedAt =
+        job.getCreatedAt() != null
+            ? job.getCreatedAt().toInstant()
+            : (submission.getSubmittedAt() != null
+                ? submission.getSubmittedAt().toInstant()
+                : claimedAt.toInstant());
+
     return new ClaimedJob(
         job.getId(),
         submission.getId(),
         lab.getId(),
         resolvedTraceId,
+        job.getTraceParent(),
+        enqueuedAt,
+        claimedAt.toInstant(),
         lab.getStatementMd(),
         lab.getCostCapUsd(),
         student.getId(),
@@ -347,14 +437,32 @@ public class JudgeWorker {
     }
 
     OffsetDateTime now = OffsetDateTime.now();
-    submission.setJudgeStatus(judgeStatus);
-    submission.setScoreTenths(functionalScoreTenths);
-    submission.setJudgedAt(now);
-    submissionRepository.save(submission);
+    LeetKobTracer tracer = leetKobTracer != null ? leetKobTracer : LeetKobTracer.noop();
+    Span saveVerdictSpan =
+        tracer
+            .spanBuilder("save_verdict")
+            .setSpanKind(SpanKind.INTERNAL)
+            .setAttribute("submission.id", (long) submission.getId())
+            .setAttribute("lab.id", (long) claimed.labId())
+            .setAttribute("submission.judge_status", judgeStatus != null ? judgeStatus : "UNKNOWN")
+            .setAttribute("submission.score_tenths", (long) functionalScoreTenths)
+            .startSpan();
+    try (Scope ignored = saveVerdictSpan.makeCurrent()) {
+      submission.setJudgeStatus(judgeStatus);
+      submission.setScoreTenths(functionalScoreTenths);
+      submission.setJudgedAt(now);
+      submissionRepository.save(submission);
 
-    job.setStatus("done");
-    job.setFinishedAt(now);
-    judgeJobRepository.save(job);
+      job.setStatus("done");
+      job.setFinishedAt(now);
+      judgeJobRepository.save(job);
+    } catch (RuntimeException ex) {
+      saveVerdictSpan.recordException(ex);
+      saveVerdictSpan.setStatus(StatusCode.ERROR, ex.getMessage());
+      throw ex;
+    } finally {
+      saveVerdictSpan.end();
+    }
 
     if (leetKobMetrics != null) {
       OffsetDateTime startedAt =

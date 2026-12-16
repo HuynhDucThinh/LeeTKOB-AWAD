@@ -8,6 +8,7 @@ import com.leetkob.checker.DefaultConstraintCheckPipeline;
 import com.leetkob.checker.llm.GroqLlmClient;
 import com.leetkob.checker.llm.LlmClient;
 import com.leetkob.domain.ReviewQueueSampler;
+import com.leetkob.observability.tracing.LeetKobTracer;
 import com.leetkob.security.jwt.JwtUtil;
 import com.leetkob.security.publish.AuthResolver;
 import com.leetkob.security.publish.DemoAuthAdapter;
@@ -72,8 +73,10 @@ public class AppConfig {
 
   @Bean
   @ConditionalOnMissingBean(ConstraintCheckPipeline.class)
-  public ConstraintCheckPipeline constraintCheckPipeline(LlmClient llmClient) {
-    return DefaultConstraintCheckPipeline.builder().llmClient(llmClient).build();
+  public ConstraintCheckPipeline constraintCheckPipeline(
+      LlmClient llmClient, ObjectProvider<LeetKobTracer> tracerProvider) {
+    LeetKobTracer tracer = tracerProvider.getIfAvailable(LeetKobTracer::noop);
+    return DefaultConstraintCheckPipeline.builder().llmClient(llmClient).tracer(tracer).build();
   }
 
   private static boolean isModelOffEnabled(String modelOffRaw) {
