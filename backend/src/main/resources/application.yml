@@ -43,3 +43,20 @@ leetkob:
   sandbox:
     enabled: ${LEETKOB_SANDBOX_ENABLED}
     image: ${SANDBOX_IMAGE}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    tags:
+      service: leetkob-${leetkob.role:api}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        leetkob.judge.duration: true
+        leetkob.llm.latency: true

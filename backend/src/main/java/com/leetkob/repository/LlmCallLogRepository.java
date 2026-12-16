@@ -10,4 +10,7 @@ public interface LlmCallLogRepository extends JpaRepository<LlmCallLog, Long> {
 
   @Query("SELECT COALESCE(SUM(l.costUsd), 0) FROM LlmCallLog l WHERE l.lab.id = :labId")
   BigDecimal sumCostUsdByLabId(@Param("labId") int labId);
+
+  @Query("SELECT COALESCE(SUM(l.costUsd), 0) FROM LlmCallLog l")
+  BigDecimal sumTotalCostUsd();
 }

@@ -21,6 +21,7 @@ import com.leetkob.entity.Submission;
 import com.leetkob.entity.User;
 import com.leetkob.entity.id.ReviewItemId;
 import com.leetkob.observability.logging.RequestLoggingMdcFilter;
+import com.leetkob.observability.metrics.LeetKobMetrics;
 import com.leetkob.repository.CountedSubmissionRepository;
 import com.leetkob.repository.JudgeJobRepository;
 import com.leetkob.repository.LabConstraintRepository;
@@ -35,6 +36,7 @@ import com.leetkob.service.SubmissionEventBroadcaster;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +47,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -84,6 +87,9 @@ public class JudgeWorker {
   private final SubmissionEventBroadcaster submissionEventBroadcaster;
   private final ObjectMapper objectMapper;
   private final TransactionTemplate transactionTemplate;
+
+  @Autowired(required = false)
+  private LeetKobMetrics leetKobMetrics;
 
   @Value("${leetkob.role:all}")
   private String leetkobRole;
@@ -350,6 +356,17 @@ public class JudgeWorker {
     job.setFinishedAt(now);
     judgeJobRepository.save(job);
 
+    if (leetKobMetrics != null) {
+      OffsetDateTime startedAt =
+          submission.getSubmittedAt() != null ? submission.getSubmittedAt() : job.getCreatedAt();
+      if (startedAt != null) {
+        Duration elapsed = Duration.between(startedAt, now);
+        if (!elapsed.isNegative()) {
+          leetKobMetrics.recordJudgeDuration(judgeStatus, elapsed);
+        }
+      }
+    }
+
     log.info(
         "Finished judge job id={}, submissionId={}, finalStatus={}, score={}",
         job.getId(),
@@ -432,6 +449,9 @@ public class JudgeWorker {
                 .sampledPass(sampling.sampledPass())
                 .build();
         reviewItemRepository.save(reviewItem);
+        if (leetKobMetrics != null) {
+          leetKobMetrics.recordVerdict(verdict.verdict());
+        }
       }
     }
   }
@@ -476,6 +496,9 @@ public class JudgeWorker {
               .guardrailReason(callRecord.guardrailReason())
               .build();
       llmCallLogRepository.save(logEntity);
+      if (leetKobMetrics != null) {
+        leetKobMetrics.recordLlmCall(callRecord);
+      }
     }
   }
 

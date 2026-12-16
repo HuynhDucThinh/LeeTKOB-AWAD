@@ -1,6 +1,7 @@
 package com.leetkob.repository;
 
 import com.leetkob.entity.JudgeJob;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -28,4 +29,7 @@ public interface JudgeJobRepository extends JpaRepository<JudgeJob, Long> {
   Optional<JudgeJob> findBySubmissionId(@Param("submissionId") Integer submissionId);
 
   long countByStatus(String status);
+
+  @Query("SELECT MIN(j.createdAt) FROM JudgeJob j WHERE j.status = 'queued'")
+  Optional<OffsetDateTime> findOldestQueuedJobCreatedAt();
 }
