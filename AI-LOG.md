@@ -442,3 +442,19 @@
 - **Rejected (Đã từ chối):**
   - Từ chối ghi log thô `sanitizedPrompt` hoặc định danh/MSSV/email sinh viên ra console JSON (chặn tuyệt đối ở `LogRedactor` để không vi phạm quy tắc `0` rò rỉ key/PII của Tiêu chí 3 Rubric `PA#5`).
   - Từ chối dùng script chạy tạm qua Docker cho Spotless thay vì cài chuẩn JDK 21 trên máy phát triển.
+
+---
+
+## A32 — W3C Distributed Tracing xuyên `judge_jobs`, LLM/Sandbox Spans & Stack Grafana Cloud + Alloy (`feat/pa5-tracing-and-observability-stack`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Phát hiện kỹ thuật khi thiết kế Đợt 2 của `PA#5`):**
+  1. **Tái sử dụng cột `judge_jobs.trace_parent` sẵn có:** Bảng `judge_jobs` trong `V4__pa3_full_app_schema.sql` và `JudgeJob.java` đã có sẵn cột `trace_parent VARCHAR(128)`, nên không cần thêm Flyway migration mới; chỉ cần nối OpenTelemetry W3C `W3CTraceContextPropagator` để `inject` tại `SubmissionServiceImpl` và `extract` tại `JudgeWorker`.
+  2. **Phát hiện lỗi bind địa chỉ của `leetkob-worker` trong `docker-compose.prod.yml`:** Trước đây `leetkob-worker` đặt `SERVER_HOST: 127.0.0.1`, khiến container khác trong mạng nội bộ Docker (`leetkob-alloy`) không thể scrape `http://leetkob-worker:8081/actuator/prometheus`. Đã đổi sang `SERVER_HOST: 0.0.0.0` (vẫn không expose port ra host và Caddy không proxy vào worker, giữ nguyên cô lập mạng nội bộ).
+  3. **Giới hạn RAM VPS 4GB khi chạy Load Test 80 bài:** Tự host đầy đủ Grafana + Prometheus + Loki + Tempo trên VPS 4GB RAM sẽ chiếm ~1.5–2 GB RAM, dễ gây OOM cho C++ Sandbox khi chịu tải 80 bài đồng thời.
+- **Changed (Quyết định triển khai):**
+  - **Commit `1a11c4c` (W3C Tracing & 7 Spans):** Thêm OpenTelemetry SDK (`1.46.0`) + OTLP/HTTP exporter (`TracingConfig`, `LeetKobTracer`), nối W3C `traceparent` qua `judge_jobs` và gắn đủ 7 spans (`http_submit` → `queue_wait` → `worker_claim` → `sandbox_execute` → `hard_rules` → `llm_call` mang `llm.model`/`llm.tokens.prompt`/`llm.tokens.completion`/`llm.cost_usd` → `save_verdict`), kèm `TracingPropagationUnitTest` dùng `InMemorySpanExporter` (0 gọi mạng).
+  - **Commit C4 (Observability Stack, Dashboard JSON & SLO Alert):** Tạo bộ cấu hình Grafana Alloy (`deploy/observability/config.alloy`), Dashboard JSON đủ 9 panel (`deploy/observability/dashboard-leetkob-pa5.json`), luật cảnh báo SLO 60 giây (`deploy/observability/slo-alert-rules.yaml`), hướng dẫn thiết lập (`deploy/observability/README.md`), bổ sung service `leetkob-alloy` (giới hạn `128M` RAM) vào `docker-compose.prod.yml` và cập nhật SCP trong `.github/workflows/deploy.yml`.
+- **Rejected (Đã từ chối):**
+  - Từ chối tự host full LGTM stack trên VPS 4GB RAM để bảo toàn dung lượng RAM + Swap cho đợt Load Test 80 bài nộp đồng thời (`PA#5` Tiêu chí 4).
+  - Từ chối gắn nội dung prompt hay PII sinh viên vào attributes của span `llm_call` (chỉ gắn metadata `llm.model`, `llm.tokens.*`, `llm.cost_usd`, `llm.latency_ms`, `llm.verdict`, `llm.guardrail_reason`).

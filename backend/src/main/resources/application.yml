@@ -43,6 +43,9 @@ leetkob:
   sandbox:
     enabled: ${LEETKOB_SANDBOX_ENABLED}
     image: ${SANDBOX_IMAGE}
+  observability:
+    otlp-endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:}
+    otlp-headers: ${OTEL_EXPORTER_OTLP_HEADERS:}
 
 management:
   endpoints:

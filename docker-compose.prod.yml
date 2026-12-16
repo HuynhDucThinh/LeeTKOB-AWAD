@@ -67,6 +67,7 @@ services:
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: 8080
       DATABASE_URL: jdbc:postgresql://leetkob-postgres:5432/leetkob
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC"
     depends_on:
       leetkob-postgres:
@@ -93,10 +94,11 @@ services:
     environment:
       LEETKOB_ROLE: worker
       LEETKOB_SANDBOX_ENABLED: "true"
-      SERVER_HOST: 127.0.0.1
+      SERVER_HOST: 0.0.0.0
       SERVER_PORT: 8081
       DATABASE_URL: jdbc:postgresql://leetkob-postgres:5432/leetkob
       SANDBOX_IMAGE: ${IMAGE_REGISTRY}/leetkob-sandbox:${IMAGE_TAG:-latest}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -148,6 +150,33 @@ services:
         limits:
           cpus: "0.50"
           memory: 512M
+
+  # ========================================================
+  # 6. OBSERVABILITY AGENT (Grafana Alloy -> Grafana Cloud)
+  #    - Scrapes /actuator/prometheus (API & Worker)
+  #    - Ships structured JSON container logs (Loki)
+  #    - Receives OTLP/HTTP traces on :4318 (Tempo)
+  # ========================================================
+  leetkob-alloy:
+    image: grafana/alloy:v1.5.1
+    container_name: leetkob-alloy
+    restart: unless-stopped
+    env_file:
+      - .env
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+    volumes:
+      - ./deploy/observability/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - leetkob-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
 
 networks:
   leetkob-net:

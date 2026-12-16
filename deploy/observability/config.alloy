@@ -1,0 +1,146 @@
+// Grafana Alloy configuration for LeeTKOB (PA#5 Observability Stack)
+// Ships Prometheus metrics, structured JSON logs, and OTLP traces to Grafana Cloud Free Tier.
+// Required environment variables (in VPS ~/leetkob/.env):
+//   GRAFANA_CLOUD_PROM_URL      e.g. https://prometheus-prod-xx.grafana.net/api/prom/push
+//   GRAFANA_CLOUD_PROM_USER     e.g. 1234567
+//   GRAFANA_CLOUD_LOKI_URL      e.g. https://logs-prod-xxx.grafana.net/loki/api/v1/push
+//   GRAFANA_CLOUD_LOKI_USER     e.g. 765432
+//   GRAFANA_CLOUD_OTLP_ENDPOINT e.g. https://otlp-gateway-prod-xx.grafana.net/otlp
+//   GRAFANA_CLOUD_INSTANCE_ID   e.g. 1012345
+//   GRAFANA_CLOUD_API_KEY       Grafana Cloud Access Policy Token (metrics:write, logs:write, traces:write)
+
+// ============================================================================
+// 1. METRICS: Scrape Actuator /actuator/prometheus from leetkob-api & leetkob-worker
+// ============================================================================
+prometheus.scrape "leetkob_services" {
+  targets = [
+    {
+      __address__ = "leetkob-api:8080",
+      service     = "leetkob-api",
+      env         = "production",
+    },
+    {
+      __address__ = "leetkob-worker:8081",
+      service     = "leetkob-worker",
+      env         = "production",
+    },
+  ]
+  metrics_path    = "/actuator/prometheus"
+  scrape_interval = "15s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+prometheus.remote_write "grafana_cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_PROM_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_PROM_USER")
+      password = sys.env("GRAFANA_CLOUD_API_KEY")
+    }
+  }
+}
+
+// ============================================================================
+// 2. LOGS: Collect structured JSON logs from Docker containers (api & worker)
+// ============================================================================
+discovery.docker "leetkob_containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "leetkob_logs_filter" {
+  targets = discovery.docker.leetkob_containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(leetkob-api|leetkob-worker)"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "leetkob_logs" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.leetkob_logs_filter.output
+  forward_to = [loki.process.leetkob_json.receiver]
+}
+
+loki.process "leetkob_json" {
+  stage.json {
+    expressions = {
+      level        = "level",
+      service      = "service",
+      submissionId = "submissionId",
+      traceId      = "traceId",
+      spanId       = "spanId",
+      labId        = "labId",
+      jobId        = "jobId",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level   = "",
+      service = "",
+    }
+  }
+
+  stage.structured_metadata {
+    values = {
+      submissionId = "",
+      traceId      = "",
+      spanId       = "",
+      labId        = "",
+      jobId        = "",
+    }
+  }
+
+  forward_to = [loki.write.grafana_cloud.receiver]
+}
+
+loki.write "grafana_cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_LOKI_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_LOKI_USER")
+      password = sys.env("GRAFANA_CLOUD_API_KEY")
+    }
+  }
+}
+
+// ============================================================================
+// 3. TRACES: Receive OTLP/HTTP from api & worker -> Grafana Cloud Tempo
+// ============================================================================
+otelcol.receiver.otlp "leetkob_otlp" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    traces = [otelcol.processor.batch.default.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  timeout         = "2s"
+  send_batch_size = 512
+  output {
+    traces = [otelcol.exporter.otlphttp.grafana_cloud.input]
+  }
+}
+
+otelcol.auth.basic "grafana_cloud_otlp" {
+  username = sys.env("GRAFANA_CLOUD_INSTANCE_ID")
+  password = sys.env("GRAFANA_CLOUD_API_KEY")
+}
+
+otelcol.exporter.otlphttp "grafana_cloud" {
+  client {
+    endpoint = sys.env("GRAFANA_CLOUD_OTLP_ENDPOINT")
+    auth     = otelcol.auth.basic.grafana_cloud_otlp.handler
+  }
+}
