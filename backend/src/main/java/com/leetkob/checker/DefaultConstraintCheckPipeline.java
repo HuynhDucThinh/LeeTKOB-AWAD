@@ -14,6 +14,11 @@ import com.leetkob.checker.llm.LlmRawResponse;
 import com.leetkob.checker.llm.LlmTimeoutException;
 import com.leetkob.checker.llm.PromptBuilder;
 import com.leetkob.checker.strip.CppCommentPiiStripper;
+import com.leetkob.observability.tracing.LeetKobTracer;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Scope;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,6 +67,8 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
   @Builder.Default
   private final EvidenceVerifier evidenceVerifier = EvidenceVerifier.builder().build();
 
+  @Builder.Default private final LeetKobTracer tracer = LeetKobTracer.noop();
+
   @Override
   public CheckPipelineResult check(CheckRequest request) {
     if (request == null) {
@@ -93,7 +100,7 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
     for (ConstraintSpec constraint : constraints) {
       // 1. Hard-rule first: ban-list constraints are decided deterministically with 0 LLM calls.
       Optional<ConstraintVerdictResult> hardVerdict =
-          hardRuleChecker.evaluate(constraint, rawSource);
+          evaluateHardRuleWithSpan(constraint, rawSource);
       if (hardVerdict.isPresent()) {
         verdicts.add(hardVerdict.get());
         continue;
@@ -117,10 +124,25 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
       LlmPromptPayload promptPayload =
           promptBuilder.buildConstraintPrompt(request.statementMd(), constraint, strippedCode);
 
+      LeetKobTracer effectiveTracer = tracer != null ? tracer : LeetKobTracer.noop();
+      Span llmSpan =
+          effectiveTracer
+              .spanBuilder("llm_call")
+              .setSpanKind(SpanKind.CLIENT)
+              .setAttribute("constraint.id", constraint.constraintId())
+              .setAttribute("llm.provider", llmClient.providerName())
+              .setAttribute("llm.model", llmClient.modelName())
+              .startSpan();
+
       LlmRawResponse rawResponse;
-      try {
+      try (Scope ignored = llmSpan.makeCurrent()) {
         rawResponse = llmClient.evaluateConstraint(promptPayload);
       } catch (LlmTimeoutException timeoutEx) {
+        llmSpan.setAttribute("llm.latency_ms", (long) Math.max(timeoutEx.getLatencyMs(), 0));
+        llmSpan.setAttribute("llm.guardrail_reason", CheckerConstants.REASON_TIMEOUT);
+        llmSpan.setAttribute("llm.verdict", CheckerConstants.VERDICT_UNSURE);
+        llmSpan.setStatus(StatusCode.ERROR, CheckerConstants.REASON_TIMEOUT);
+        llmSpan.end();
         callLogs.add(
             buildFailedCallRecord(
                 constraint.constraintId(),
@@ -132,6 +154,12 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
         verdicts.add(guardrailUnsure(constraint.constraintId(), CheckerConstants.REASON_TIMEOUT));
         continue;
       } catch (LlmProviderException providerEx) {
+        llmSpan.setAttribute("llm.latency_ms", (long) Math.max(providerEx.getLatencyMs(), 0));
+        llmSpan.setAttribute("llm.status_code", (long) providerEx.getStatusCode());
+        llmSpan.setAttribute("llm.guardrail_reason", CheckerConstants.REASON_PROVIDER_ERROR);
+        llmSpan.setAttribute("llm.verdict", CheckerConstants.VERDICT_UNSURE);
+        llmSpan.setStatus(StatusCode.ERROR, CheckerConstants.REASON_PROVIDER_ERROR);
+        llmSpan.end();
         log.warn(
             "LLM provider error on constraintId={}: provider={}, model={}, statusCode={}, latencyMs={}, detail={}",
             constraint.constraintId(),
@@ -156,10 +184,23 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
       BigDecimal callCost = rawResponse.costUsd() != null ? rawResponse.costUsd() : BigDecimal.ZERO;
       runningRemainingBudget = runningRemainingBudget.subtract(callCost);
 
+      llmSpan.setAttribute(
+          "llm.model", rawResponse.model() != null ? rawResponse.model() : llmClient.modelName());
+      llmSpan.setAttribute("llm.tokens.prompt", (long) rawResponse.promptTokens());
+      llmSpan.setAttribute("llm.tokens.completion", (long) rawResponse.completionTokens());
+      llmSpan.setAttribute("llm.cost_usd", callCost.doubleValue());
+      llmSpan.setAttribute("llm.latency_ms", (long) Math.max(rawResponse.latencyMs(), 0));
+      if (rawResponse.providerRequestId() != null) {
+        llmSpan.setAttribute("llm.provider_request_id", rawResponse.providerRequestId());
+      }
+
       // 4. G1 + G5 Schema Validation
       SchemaValidationOutcome schemaOutcome =
           schemaValidator.validate(rawResponse.rawContent(), constraint.constraintId());
       if (!schemaOutcome.valid()) {
+        llmSpan.setAttribute("llm.verdict", CheckerConstants.VERDICT_UNSURE);
+        llmSpan.setAttribute("llm.guardrail_reason", CheckerConstants.REASON_SCHEMA_INVALID);
+        llmSpan.end();
         callLogs.add(
             buildCompletedCallRecord(
                 constraint.constraintId(),
@@ -178,6 +219,9 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
       EvidenceVerificationOutcome evidenceOutcome =
           evidenceVerifier.verify(parsedVerdict.verdict(), parsedVerdict.evidence(), strippedCode);
       if (!evidenceOutcome.valid()) {
+        llmSpan.setAttribute("llm.verdict", CheckerConstants.VERDICT_UNSURE);
+        llmSpan.setAttribute("llm.guardrail_reason", CheckerConstants.REASON_EVIDENCE_MISMATCH);
+        llmSpan.end();
         callLogs.add(
             buildCompletedCallRecord(
                 constraint.constraintId(),
@@ -189,6 +233,9 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
             guardrailUnsure(constraint.constraintId(), CheckerConstants.REASON_EVIDENCE_MISMATCH));
         continue;
       }
+
+      llmSpan.setAttribute("llm.verdict", parsedVerdict.verdict());
+      llmSpan.end();
 
       // 6. Verified LLM Verdict (map verified lines back to trimmed original .cpp lines)
       List<EvidenceLine> mappedOriginalEvidence =
@@ -215,6 +262,25 @@ public class DefaultConstraintCheckPipeline implements ConstraintCheckPipeline {
         .verdicts(List.copyOf(verdicts))
         .callLogs(List.copyOf(callLogs))
         .build();
+  }
+
+  private Optional<ConstraintVerdictResult> evaluateHardRuleWithSpan(
+      ConstraintSpec constraint, String rawSource) {
+    LeetKobTracer effectiveTracer = tracer != null ? tracer : LeetKobTracer.noop();
+    Span hardRuleSpan =
+        effectiveTracer
+            .spanBuilder("hard_rules")
+            .setSpanKind(SpanKind.INTERNAL)
+            .setAttribute("constraint.id", constraint.constraintId())
+            .startSpan();
+    try (Scope ignored = hardRuleSpan.makeCurrent()) {
+      Optional<ConstraintVerdictResult> outcome = hardRuleChecker.evaluate(constraint, rawSource);
+      hardRuleSpan.setAttribute("hard_rule.matched", outcome.isPresent());
+      outcome.ifPresent(result -> hardRuleSpan.setAttribute("verdict", result.verdict()));
+      return outcome;
+    } finally {
+      hardRuleSpan.end();
+    }
   }
 
   private static List<EvidenceLine> mapEvidenceToOriginalLines(

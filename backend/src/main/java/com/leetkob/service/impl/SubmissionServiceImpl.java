@@ -16,6 +16,7 @@ import com.leetkob.entity.id.ReviewItemId;
 import com.leetkob.exception.problem.ProblemException;
 import com.leetkob.exception.problem.ProblemKind;
 import com.leetkob.observability.logging.RequestLoggingMdcFilter;
+import com.leetkob.observability.tracing.LeetKobTracer;
 import com.leetkob.repository.JudgeJobRepository;
 import com.leetkob.repository.LabConstraintRepository;
 import com.leetkob.repository.LabRepository;
@@ -25,6 +26,11 @@ import com.leetkob.repository.ReviewItemRepository;
 import com.leetkob.repository.SubmissionRepository;
 import com.leetkob.repository.UserRepository;
 import com.leetkob.service.SubmissionService;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -34,6 +40,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,10 +59,42 @@ public class SubmissionServiceImpl implements SubmissionService {
   private final LabConstraintRepository labConstraintRepository;
   private final ReviewItemRepository reviewItemRepository;
 
+  @Autowired(required = false)
+  private LeetKobTracer leetKobTracer;
+
   @Override
   @Transactional
   public SubmissionSummary submit(
       int labId, UUID studentId, String sourceCode, String idempotencyKey, String traceParent) {
+    LeetKobTracer tracer = leetKobTracer != null ? leetKobTracer : LeetKobTracer.noop();
+    Context parentContext = tracer.extractParentContext(traceParent);
+    Span httpSubmitSpan =
+        tracer
+            .spanBuilder("http_submit")
+            .setParent(parentContext)
+            .setSpanKind(SpanKind.SERVER)
+            .setAttribute("lab.id", (long) labId)
+            .setAttribute("http.route", "/v1/labs/{labId}/submissions")
+            .startSpan();
+
+    try (Scope ignored = httpSubmitSpan.makeCurrent()) {
+      return doSubmit(labId, studentId, sourceCode, idempotencyKey, traceParent, httpSubmitSpan);
+    } catch (RuntimeException ex) {
+      httpSubmitSpan.recordException(ex);
+      httpSubmitSpan.setStatus(StatusCode.ERROR, ex.getMessage());
+      throw ex;
+    } finally {
+      httpSubmitSpan.end();
+    }
+  }
+
+  private SubmissionSummary doSubmit(
+      int labId,
+      UUID studentId,
+      String sourceCode,
+      String idempotencyKey,
+      String traceParent,
+      Span httpSubmitSpan) {
 
     Lab lab =
         labRepository
@@ -103,14 +142,23 @@ public class SubmissionServiceImpl implements SubmissionService {
       }
     }
 
-    // Dùng traceId từ W3C traceparent hoặc MDC hiện tại để nối xuyên API -> Worker
+    // Dùng traceId từ OpenTelemetry http_submit span (hoặc W3C traceparent/MDC) để nối xuyên API ->
+    // Worker
+    LeetKobTracer tracer = leetKobTracer != null ? leetKobTracer : LeetKobTracer.noop();
+    String propagatedTraceParent = tracer.injectTraceparent(httpSubmitSpan);
+    if (propagatedTraceParent == null || propagatedTraceParent.isBlank()) {
+      propagatedTraceParent = traceParent;
+    }
+
     String existingMdcTraceId = MDC.get(RequestLoggingMdcFilter.MDC_TRACE_ID);
     String traceId =
-        (traceParent != null && !traceParent.isBlank())
-            ? RequestLoggingMdcFilter.extractOrGenerateTraceId(traceParent)
-            : (existingMdcTraceId != null && !existingMdcTraceId.isBlank()
-                ? existingMdcTraceId
-                : RequestLoggingMdcFilter.extractOrGenerateTraceId(null));
+        httpSubmitSpan.getSpanContext().isValid()
+            ? httpSubmitSpan.getSpanContext().getTraceId()
+            : ((traceParent != null && !traceParent.isBlank())
+                ? RequestLoggingMdcFilter.extractOrGenerateTraceId(traceParent)
+                : (existingMdcTraceId != null && !existingMdcTraceId.isBlank()
+                    ? existingMdcTraceId
+                    : RequestLoggingMdcFilter.extractOrGenerateTraceId(null)));
 
     Submission submission =
         Submission.builder()
@@ -127,17 +175,26 @@ public class SubmissionServiceImpl implements SubmissionService {
             .build();
 
     submission = submissionRepository.save(submission);
+    httpSubmitSpan.setAttribute("submission.id", (long) submission.getId());
 
-    // Enqueue vào bảng judge_jobs
+    // Enqueue vào bảng judge_jobs kèm W3C traceparent để Worker nối tiếp cùng 1 trace
     JudgeJob job =
-        JudgeJob.builder().submission(submission).status("queued").traceParent(traceParent).build();
+        JudgeJob.builder()
+            .submission(submission)
+            .status("queued")
+            .traceParent(propagatedTraceParent)
+            .build();
 
     judgeJobRepository.save(job);
 
     String previousSubmissionId = MDC.get(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
     String previousTraceId = MDC.get(RequestLoggingMdcFilter.MDC_TRACE_ID);
+    String previousSpanId = MDC.get("spanId");
     MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, String.valueOf(submission.getId()));
     MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, traceId);
+    if (httpSubmitSpan.getSpanContext().isValid()) {
+      MDC.put("spanId", httpSubmitSpan.getSpanContext().getSpanId());
+    }
     try {
       log.info(
           "Enqueued new submission id={} for labId={}, traceId={}",
@@ -154,6 +211,11 @@ public class SubmissionServiceImpl implements SubmissionService {
         MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, previousTraceId);
       } else {
         MDC.remove(RequestLoggingMdcFilter.MDC_TRACE_ID);
+      }
+      if (previousSpanId != null) {
+        MDC.put("spanId", previousSpanId);
+      } else {
+        MDC.remove("spanId");
       }
     }
 

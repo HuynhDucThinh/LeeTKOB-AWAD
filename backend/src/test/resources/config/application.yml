@@ -35,6 +35,9 @@ leetkob:
   sandbox:
     enabled: false
     image: leetkob-sandbox:latest
+  observability:
+    otlp-endpoint: ""
+    otlp-headers: ""
 
 # Test-only fixtures, NOT secrets. They let the Spring context start in tests;
 # PublishEndpointContractTest overrides AuthResolver with its own @Primary bean.
