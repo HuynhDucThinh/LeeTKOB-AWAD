@@ -14,6 +14,8 @@ spring:
     driver-class-name: org.postgresql.Driver
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 15
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -34,6 +36,8 @@ app:
 
 leetkob:
   role: ${LEETKOB_ROLE}
+  worker:
+    concurrency: ${LEETKOB_WORKER_CONCURRENCY:2}
   checker:
     model-off: ${MODEL_OFF:false}
     model-provider: ${MODEL_PROVIDER:groq}
