@@ -513,4 +513,100 @@ class ReviewQueueAndAppealsIntegrationTest {
             submission1Id);
     assertEquals(100, updatedPublishedScore);
   }
+
+  @Test
+  void appealsSupportRejectWithReasonThenReopenAndAcceptIdempotently() throws Exception {
+    // 1. Publish lab with confirmed violation on submission1 C1 (score_tenths = 70)
+    jdbcTemplate.update(
+        "INSERT INTO review_items (submission_id, constraint_id, verdict, source, in_queue, sampled_pass, decision) "
+            + "VALUES (?, 'C1', 'violation', 'hard_rule', TRUE, FALSE, 'violation')",
+        submission1Id);
+    HttpResponse<String> publishResp =
+        send("POST", "/v1/labs/" + labId + "/publish", ta1Token, "{}");
+    assertEquals(200, publishResp.statusCode());
+
+    // 2. Student1 submits appeal after publish
+    String appealBody =
+        "{\"constraintId\":\"C1\",\"reason\":\"std::sort only appeared inside a comment\"}";
+    HttpResponse<String> createResp =
+        send("POST", "/v1/submissions/" + submission1Id + "/appeals", student1Token, appealBody);
+    assertEquals(201, createResp.statusCode());
+    long appealId = objectMapper.readTree(createResp.body()).get("id").asLong();
+
+    // 3. TA rejects appeal with explicit reason -> published mark stays 70 and student sees reason
+    String rejectBody =
+        "{\"status\":\"rejected\",\"decisionReason\":\"Line 1 calls std::sort directly\"}";
+    HttpResponse<String> rejectResp =
+        send("PUT", "/v1/appeals/" + appealId + "/decision", ta1Token, rejectBody);
+    assertEquals(200, rejectResp.statusCode());
+    JsonNode rejected = objectMapper.readTree(rejectResp.body());
+    assertEquals("rejected", rejected.get("status").asText());
+    assertEquals("Line 1 calls std::sort directly", rejected.get("decisionReason").asText());
+    assertEquals("ta1@leetkob.edu", rejected.get("decidedBy").asText());
+    assertNotNull(Instant.parse(rejected.get("decidedAt").asText()));
+
+    Integer scoreAfterReject =
+        jdbcTemplate.queryForObject(
+            "SELECT score_tenths FROM published_marks WHERE lab_id = ? AND submission_id = ?",
+            Integer.class,
+            labId,
+            submission1Id);
+    assertEquals(70, scoreAfterReject);
+
+    JsonNode studentAppealsAfterReject =
+        objectMapper.readTree(
+            send("GET", "/v1/labs/" + labId + "/appeals", student1Token, null).body());
+    assertEquals(1, studentAppealsAfterReject.size());
+    assertEquals("rejected", studentAppealsAfterReject.get(0).get("status").asText());
+    assertEquals(
+        "Line 1 calls std::sort directly",
+        studentAppealsAfterReject.get(0).get("decisionReason").asText());
+
+    // 4. TA reopens and accepts the previously rejected appeal -> mark updates to 100 and audit
+    //    metadata is recorded
+    String reopenAcceptBody =
+        "{\"status\":\"accepted\",\"decisionReason\":\"Re-checked after office hours: custom sort\"}";
+    HttpResponse<String> reopenResp =
+        send("PUT", "/v1/appeals/" + appealId + "/decision", ta1Token, reopenAcceptBody);
+    assertEquals(200, reopenResp.statusCode());
+    JsonNode reopened = objectMapper.readTree(reopenResp.body());
+    assertEquals("accepted", reopened.get("status").asText());
+    assertEquals(
+        "Re-checked after office hours: custom sort", reopened.get("decisionReason").asText());
+    assertEquals("ta1@leetkob.edu", reopened.get("decidedBy").asText());
+    assertNotNull(Instant.parse(reopened.get("decidedAt").asText()));
+
+    Integer scoreAfterReopenAccept =
+        jdbcTemplate.queryForObject(
+            "SELECT score_tenths FROM published_marks WHERE lab_id = ? AND submission_id = ?",
+            Integer.class,
+            labId,
+            submission1Id);
+    assertEquals(100, scoreAfterReopenAccept);
+
+    String reviewDecisionAfterAccept =
+        jdbcTemplate.queryForObject(
+            "SELECT decision FROM review_items WHERE submission_id = ? AND constraint_id = 'C1'",
+            String.class,
+            submission1Id);
+    assertEquals("pass", reviewDecisionAfterAccept);
+
+    HttpResponse<String> subDetailResp =
+        send("GET", "/v1/submissions/" + submission1Id, student1Token, null);
+    assertEquals(200, subDetailResp.statusCode());
+    assertEquals(
+        100, objectMapper.readTree(subDetailResp.body()).get("publishedScoreTenths").asInt());
+
+    // 5. Re-submitting accepted decision is idempotent and does not double-add deduction
+    HttpResponse<String> duplicateAcceptResp =
+        send("PUT", "/v1/appeals/" + appealId + "/decision", ta1Token, reopenAcceptBody);
+    assertEquals(200, duplicateAcceptResp.statusCode());
+    Integer scoreAfterSecondAccept =
+        jdbcTemplate.queryForObject(
+            "SELECT score_tenths FROM published_marks WHERE lab_id = ? AND submission_id = ?",
+            Integer.class,
+            labId,
+            submission1Id);
+    assertEquals(100, scoreAfterSecondAccept);
+  }
 }
