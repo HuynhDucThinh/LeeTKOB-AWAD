@@ -9,7 +9,7 @@ on:
       deploy_tag:
         description: 'Release tag hiển thị ở /v1/version (VD: pa3, pa4, pa5)'
         required: false
-        default: 'pa4'
+        default: 'pa5'
 
 permissions:
   contents: read
@@ -126,14 +126,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Copy Compose & Caddyfile to VPS
+      - name: Copy Compose, Caddyfile & Alloy Config to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT || 22 }}
-          source: "docker-compose.prod.yml,deploy/caddy/Caddyfile"
+          source: "docker-compose.prod.yml,deploy/caddy/Caddyfile,deploy/observability/config.alloy"
           target: "~/leetkob"
           strip_components: 0
 
@@ -143,7 +143,7 @@ jobs:
           GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
           GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
           IMAGE_TAG: ${{ github.sha }}
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.deploy_tag || 'pa4' }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.deploy_tag || 'pa5' }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
