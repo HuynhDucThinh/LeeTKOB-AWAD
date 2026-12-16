@@ -5,6 +5,7 @@ import { authService } from '@/services/authService'
 import { useAuthStore } from '@/stores/authStore'
 import { getProblemError } from '@/lib/apiError'
 import { ProblemBanner } from '@/components/common/ProblemBanner'
+import { VersionFooter } from '@/components/common/VersionFooter'
 import type { ProblemDetail } from '@/types/problem'
 import type { UserRole } from '@/types/auth'
 
@@ -51,6 +52,7 @@ export function AuthPage() {
         </form>
         <p className="mt-5 flex items-center gap-1.5 text-[10px] text-slate-400"><ShieldCheck className="size-3" /> Authenticated via Spring Boot & PostgreSQL</p>
       </section>
+      <VersionFooter className="mt-4 text-center font-mono text-[10px] text-slate-400" />
     </div>
   )
 }
