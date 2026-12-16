@@ -3,6 +3,7 @@ package com.leetkob.repository;
 import com.leetkob.domain.LabRecord;
 import com.leetkob.entity.Lab;
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -31,4 +32,7 @@ public interface LabRepository extends JpaRepository<Lab, Integer> {
   List<Lab> findByClassIdInOrderByIdAsc(Collection<Integer> classIds);
 
   long countByClassId(int classId);
+
+  @Query("SELECT COALESCE(SUM(l.costCapUsd), 0) FROM Lab l")
+  BigDecimal sumTotalCostCapUsd();
 }

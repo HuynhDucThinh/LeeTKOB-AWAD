@@ -20,6 +20,8 @@ import com.leetkob.entity.ReviewItem;
 import com.leetkob.entity.Submission;
 import com.leetkob.entity.User;
 import com.leetkob.entity.id.ReviewItemId;
+import com.leetkob.observability.logging.RequestLoggingMdcFilter;
+import com.leetkob.observability.metrics.LeetKobMetrics;
 import com.leetkob.repository.CountedSubmissionRepository;
 import com.leetkob.repository.JudgeJobRepository;
 import com.leetkob.repository.LabConstraintRepository;
@@ -34,6 +36,7 @@ import com.leetkob.service.SubmissionEventBroadcaster;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +46,8 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -82,6 +87,9 @@ public class JudgeWorker {
   private final SubmissionEventBroadcaster submissionEventBroadcaster;
   private final ObjectMapper objectMapper;
   private final TransactionTemplate transactionTemplate;
+
+  @Autowired(required = false)
+  private LeetKobMetrics leetKobMetrics;
 
   @Value("${leetkob.role:all}")
   private String leetkobRole;
@@ -166,6 +174,7 @@ public class JudgeWorker {
       long jobId,
       int submissionId,
       int labId,
+      String traceId,
       String labStatementMd,
       BigDecimal labCostCapUsd,
       java.util.UUID studentId,
@@ -195,15 +204,28 @@ public class JudgeWorker {
       return false;
     }
 
-    submissionEventBroadcaster.publish(claimed.runningEvent());
+    MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, String.valueOf(claimed.submissionId()));
+    MDC.put(RequestLoggingMdcFilter.MDC_LAB_ID, String.valueOf(claimed.labId()));
+    MDC.put(RequestLoggingMdcFilter.MDC_JOB_ID, String.valueOf(claimed.jobId()));
+    if (claimed.traceId() != null && !claimed.traceId().isBlank()) {
+      MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, claimed.traceId());
+    }
+    try {
+      submissionEventBroadcaster.publish(claimed.runningEvent());
 
-    SandboxRunResult sandboxResult =
-        sandboxRunner.compileAndRun(claimed.sourceCode(), claimed.testSpecs());
+      SandboxRunResult sandboxResult =
+          sandboxRunner.compileAndRun(claimed.sourceCode(), claimed.testSpecs());
 
-    JudgeStatusSseEvent finalEvent =
-        transactionTemplate.execute(status -> completeJob(claimed, sandboxResult));
-    submissionEventBroadcaster.publish(finalEvent);
-    return true;
+      JudgeStatusSseEvent finalEvent =
+          transactionTemplate.execute(status -> completeJob(claimed, sandboxResult));
+      submissionEventBroadcaster.publish(finalEvent);
+      return true;
+    } finally {
+      MDC.remove(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
+      MDC.remove(RequestLoggingMdcFilter.MDC_LAB_ID);
+      MDC.remove(RequestLoggingMdcFilter.MDC_JOB_ID);
+      MDC.remove(RequestLoggingMdcFilter.MDC_TRACE_ID);
+    }
   }
 
   /** Transaction 1: Khóa và nhận 1 job đang chờ, đổi trạng thái sang running rồi commit ngay. */
@@ -217,12 +239,29 @@ public class JudgeWorker {
     Submission submission = job.getSubmission();
     Lab lab = submission.getLab();
     User student = submission.getStudent();
+    String resolvedTraceId =
+        (job.getTraceParent() != null && !job.getTraceParent().isBlank())
+            ? RequestLoggingMdcFilter.extractOrGenerateTraceId(job.getTraceParent())
+            : (submission.getTraceId() != null && !submission.getTraceId().isBlank()
+                ? submission.getTraceId()
+                : RequestLoggingMdcFilter.extractOrGenerateTraceId(null));
 
-    log.info(
-        "Processing judge job id={}, submissionId={}, labId={}",
-        job.getId(),
-        submission.getId(),
-        lab.getId());
+    MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, String.valueOf(submission.getId()));
+    MDC.put(RequestLoggingMdcFilter.MDC_LAB_ID, String.valueOf(lab.getId()));
+    MDC.put(RequestLoggingMdcFilter.MDC_JOB_ID, String.valueOf(job.getId()));
+    MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, resolvedTraceId);
+    try {
+      log.info(
+          "Processing judge job id={}, submissionId={}, labId={}",
+          job.getId(),
+          submission.getId(),
+          lab.getId());
+    } finally {
+      MDC.remove(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
+      MDC.remove(RequestLoggingMdcFilter.MDC_LAB_ID);
+      MDC.remove(RequestLoggingMdcFilter.MDC_JOB_ID);
+      MDC.remove(RequestLoggingMdcFilter.MDC_TRACE_ID);
+    }
 
     job.setStatus("running");
     job.setLockedAt(OffsetDateTime.now());
@@ -261,6 +300,7 @@ public class JudgeWorker {
         job.getId(),
         submission.getId(),
         lab.getId(),
+        resolvedTraceId,
         lab.getStatementMd(),
         lab.getCostCapUsd(),
         student.getId(),
@@ -315,6 +355,17 @@ public class JudgeWorker {
     job.setStatus("done");
     job.setFinishedAt(now);
     judgeJobRepository.save(job);
+
+    if (leetKobMetrics != null) {
+      OffsetDateTime startedAt =
+          submission.getSubmittedAt() != null ? submission.getSubmittedAt() : job.getCreatedAt();
+      if (startedAt != null) {
+        Duration elapsed = Duration.between(startedAt, now);
+        if (!elapsed.isNegative()) {
+          leetKobMetrics.recordJudgeDuration(judgeStatus, elapsed);
+        }
+      }
+    }
 
     log.info(
         "Finished judge job id={}, submissionId={}, finalStatus={}, score={}",
@@ -398,6 +449,9 @@ public class JudgeWorker {
                 .sampledPass(sampling.sampledPass())
                 .build();
         reviewItemRepository.save(reviewItem);
+        if (leetKobMetrics != null) {
+          leetKobMetrics.recordVerdict(verdict.verdict());
+        }
       }
     }
   }
@@ -442,6 +496,9 @@ public class JudgeWorker {
               .guardrailReason(callRecord.guardrailReason())
               .build();
       llmCallLogRepository.save(logEntity);
+      if (leetKobMetrics != null) {
+        leetKobMetrics.recordLlmCall(callRecord);
+      }
     }
   }
 

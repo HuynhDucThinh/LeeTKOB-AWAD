@@ -73,7 +73,8 @@ public class SecurityConfig {
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers("/api/auth/**", "/v1/**")
+                auth.requestMatchers(
+                        "/api/auth/**", "/v1/**", "/actuator/health", "/actuator/prometheus")
                     .permitAll()
                     .anyRequest()
                     .authenticated())

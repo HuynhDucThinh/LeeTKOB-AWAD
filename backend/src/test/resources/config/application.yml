@@ -41,3 +41,20 @@ leetkob:
 DEMO_AUTH_TOKEN: test-fixture-not-a-secret-000000000000000
 jwt:
   secret: test-jwt-fixture-not-a-secret-0000000000000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    tags:
+      service: leetkob-${leetkob.role:api}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        leetkob.judge.duration: true
+        leetkob.llm.latency: true

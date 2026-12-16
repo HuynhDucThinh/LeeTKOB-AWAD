@@ -44,4 +44,6 @@ public interface ReviewItemRepository extends JpaRepository<ReviewItem, ReviewIt
   List<ReviewItem> findPassItemsByLabId(@Param("labId") int labId);
 
   List<ReviewItem> findByIdSubmissionId(int submissionId);
+
+  long countByVerdict(String verdict);
 }

@@ -426,3 +426,19 @@
 - **Rejected (Đã từ chối):**
   - Từ chối gửi lưu lượng dồn dập hoặc lặp lại nhiều lần phép thử `pids-limit` / `cost_cap` (tuân thủ nghiêm *Rules of Engagement*).
   - Từ chối che giấu 2 điểm hạn chế hộp trắng `RT-08` và `RT-10` — báo cáo trung thực cả `HELD` lẫn `BROKE` đúng tinh thần đánh giá bảo mật của môn học.
+
+---
+
+## A31 — Structured JSON Logging (PII/Secret Redaction) & Prometheus Metrics cho `PA#5` (`feat/pa5-observability-logs-metrics`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Phát hiện thực tế khi triển khai & kiểm chứng Đợt 1 của `PA#5`):**
+  1. **Môi trường & Formatter:** Máy phát triển ban đầu dùng OpenJDK 25 khiến `spotlessApply` (`google-java-format 1.24.0`) lỗi serialization ở bước kiểm tra định dạng; đã cài cố định **Eclipse Temurin JDK 21** (`21.0.13.1+2-LTS`) khớp 100% môi trường GitHub Actions CI.
+  2. **Unit test `RedactingJsonLogLayout`:** Khi khởi tạo trực tiếp `new LoggingEvent(...)` trong `LogRedactorAndJsonLayoutUnitTest`, Logback không tự sao chép `MDC` của luồng hiện tại vào `event.getMDCPropertyMap()` nên ban đầu phát sinh `NullPointerException` tại dòng kiểm tra `node.get("traceId")` (bắt bởi `./gradlew test`); cần gọi tường minh `event.setMDCPropertyMap(MDC.getCopyOfContextMap())`.
+  3. **Bảo mật endpoint `/actuator/prometheus`:** Không mở public endpoint metrics ra Internet; Caddy Edge Gateway (`deploy/caddy/Caddyfile`) chỉ định tuyến `/v1/*`, `/api/*` và SPA, nên `/actuator/prometheus` & `/actuator/health` chỉ truy cập được trong mạng nội bộ Docker (`leetkob-net`).
+- **Changed (Quyết định triển khai):**
+  - **Commit `70ad03f` (Structured JSON Logging + Redaction):** Tạo `LogRedactor`, `RedactingJsonLogLayout`, `RequestLoggingMdcFilter`, `logback-spring.xml` và nối MDC (`traceId`, `submissionId`, `labId`, `jobId`) vào `SubmissionServiceImpl` & `JudgeWorker`, kèm 4 unit tests trong `LogRedactorAndJsonLayoutUnitTest`.
+  - **Commit `15a9136` (Actuator + Prometheus Metrics):** Bổ sung `spring-boot-starter-actuator` + `micrometer-registry-prometheus`, tạo `LeetKobMetrics` và nối vào `JudgeWorker` cùng các repository (`JudgeJobRepository`, `LlmCallLogRepository`, `LabRepository`, `ReviewItemRepository`) để xuất đủ 8 nhóm metric (`http_server_requests_seconds_*`, `leetkob_queue_depth`, `leetkob_queue_oldest_job_age_seconds`, `leetkob_judge_duration_seconds`, `leetkob_llm_calls_total`, `leetkob_llm_latency_seconds`, `leetkob_verdict_unsure_ratio`, `leetkob_llm_spend_usd` vs `leetkob_llm_cap_usd`), kèm integration test `PrometheusMetricsIntegrationTest` gọi thật `GET /actuator/prometheus`.
+- **Rejected (Đã từ chối):**
+  - Từ chối ghi log thô `sanitizedPrompt` hoặc định danh/MSSV/email sinh viên ra console JSON (chặn tuyệt đối ở `LogRedactor` để không vi phạm quy tắc `0` rò rỉ key/PII của Tiêu chí 3 Rubric `PA#5`).
+  - Từ chối dùng script chạy tạm qua Docker cho Spotless thay vì cài chuẩn JDK 21 trên máy phát triển.
