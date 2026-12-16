@@ -32,6 +32,9 @@ RUN useradd -m -u 10001 leetkob
 
 COPY --from=builder /app/build/libs/*.jar /app/app.jar
 
+ARG GIT_COMMIT=dev
+ENV LEETKOB_VERSION_COMMIT=${GIT_COMMIT}
+
 EXPOSE 8080
 
 HEALTHCHECK --interval=20s --timeout=5s --start-period=35s --retries=3 \

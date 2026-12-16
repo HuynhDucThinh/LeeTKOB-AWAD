@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   BookOpen,
@@ -12,13 +11,12 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
+import { VersionFooter } from '@/components/common/VersionFooter'
 import { cn } from '@/lib/utils'
 import { authService } from '@/services/authService'
-import { versionService } from '@/services/versionService'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import type { UserRole } from '@/types/auth'
-import type { VersionInfo } from '@/types/version'
 
 const navByRole = {
   admin: [
@@ -45,16 +43,8 @@ export function DashboardLayout() {
   const user = useAuthStore((state) => state.user)
   const clearAuth = useAuthStore((state) => state.clearAuth)
   const { dark, toggleTheme } = useThemeStore()
-  const [version, setVersion] = useState<VersionInfo | null>(null)
   const location = useLocation()
   const navigate = useNavigate()
-
-  useEffect(() => {
-    void versionService
-      .get()
-      .then(setVersion)
-      .catch(() => undefined)
-  }, [])
 
   if (!user) return null
 
@@ -148,9 +138,7 @@ export function DashboardLayout() {
           <Outlet />
         </main>
 
-        <footer className="px-8 pb-7 text-right font-mono text-[10px] text-slate-400">
-          Build: {version ? `${version.commit}${version.tag ? ` (${version.tag})` : ''}` : 'loading'}
-        </footer>
+        <VersionFooter className="px-8 pb-7 text-right font-mono text-[10px] text-slate-400" />
       </div>
 
       <nav className="fixed inset-x-4 bottom-4 z-30 flex justify-around rounded-2xl border border-white/80 bg-white/90 p-2 shadow-xl backdrop-blur lg:hidden">

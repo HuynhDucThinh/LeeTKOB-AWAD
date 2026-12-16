@@ -10,6 +10,8 @@ COPY index.html vite.config.ts tsconfig*.json ./
 COPY src/ ./src/
 
 # Dùng đường dẫn tương đối (/v1 và /api/auth) — Same-Origin 100% qua Caddy Gateway
+ARG GIT_COMMIT=dev
+ENV VITE_GIT_COMMIT=${GIT_COMMIT}
 ENV VITE_API_BASE_URL=/v1
 ENV VITE_AUTH_API_BASE_URL=/api/auth
 
