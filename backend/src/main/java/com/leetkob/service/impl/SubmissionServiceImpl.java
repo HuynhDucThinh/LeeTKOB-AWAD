@@ -15,6 +15,7 @@ import com.leetkob.entity.id.PublishedMarkId;
 import com.leetkob.entity.id.ReviewItemId;
 import com.leetkob.exception.problem.ProblemException;
 import com.leetkob.exception.problem.ProblemKind;
+import com.leetkob.observability.logging.RequestLoggingMdcFilter;
 import com.leetkob.repository.JudgeJobRepository;
 import com.leetkob.repository.LabConstraintRepository;
 import com.leetkob.repository.LabRepository;
@@ -32,6 +33,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -82,18 +84,33 @@ public class SubmissionServiceImpl implements SubmissionService {
           submissionRepository.findByLabIdAndStudentIdAndIdempotencyKey(
               labId, studentId, idempotencyKey);
       if (existing.isPresent()) {
-        log.info(
-            "Idempotency hit for labId={}, studentId={}, key={}. Returning existing submission id={}",
-            labId,
-            studentId,
-            idempotencyKey,
-            existing.get().getId());
+        String previousSubmissionId = MDC.get(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
+        MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, String.valueOf(existing.get().getId()));
+        try {
+          log.info(
+              "Idempotency hit for labId={}, key={}. Returning existing submission id={}",
+              labId,
+              idempotencyKey,
+              existing.get().getId());
+        } finally {
+          if (previousSubmissionId != null) {
+            MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, previousSubmissionId);
+          } else {
+            MDC.remove(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
+          }
+        }
         return toSummary(existing.get(), isLabPublished(labId));
       }
     }
 
-    // Tạo mã trace ngẫu nhiên
-    String traceId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    // Dùng traceId từ W3C traceparent hoặc MDC hiện tại để nối xuyên API -> Worker
+    String existingMdcTraceId = MDC.get(RequestLoggingMdcFilter.MDC_TRACE_ID);
+    String traceId =
+        (traceParent != null && !traceParent.isBlank())
+            ? RequestLoggingMdcFilter.extractOrGenerateTraceId(traceParent)
+            : (existingMdcTraceId != null && !existingMdcTraceId.isBlank()
+                ? existingMdcTraceId
+                : RequestLoggingMdcFilter.extractOrGenerateTraceId(null));
 
     Submission submission =
         Submission.builder()
@@ -117,12 +134,28 @@ public class SubmissionServiceImpl implements SubmissionService {
 
     judgeJobRepository.save(job);
 
-    log.info(
-        "Enqueued new submission id={} for labId={}, studentId={}, traceId={}",
-        submission.getId(),
-        labId,
-        studentId,
-        traceId);
+    String previousSubmissionId = MDC.get(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
+    String previousTraceId = MDC.get(RequestLoggingMdcFilter.MDC_TRACE_ID);
+    MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, String.valueOf(submission.getId()));
+    MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, traceId);
+    try {
+      log.info(
+          "Enqueued new submission id={} for labId={}, traceId={}",
+          submission.getId(),
+          labId,
+          traceId);
+    } finally {
+      if (previousSubmissionId != null) {
+        MDC.put(RequestLoggingMdcFilter.MDC_SUBMISSION_ID, previousSubmissionId);
+      } else {
+        MDC.remove(RequestLoggingMdcFilter.MDC_SUBMISSION_ID);
+      }
+      if (previousTraceId != null) {
+        MDC.put(RequestLoggingMdcFilter.MDC_TRACE_ID, previousTraceId);
+      } else {
+        MDC.remove(RequestLoggingMdcFilter.MDC_TRACE_ID);
+      }
+    }
 
     return toSummary(submission, false);
   }
