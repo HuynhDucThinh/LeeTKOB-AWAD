@@ -107,18 +107,23 @@ public class JudgeWorker {
   @Value("${leetkob.checker.model-off:${MODEL_OFF:false}}")
   private String modelOffRaw = "false";
 
+  @Value("${leetkob.worker.concurrency:${LEETKOB_WORKER_CONCURRENCY:2}}")
+  private int workerConcurrency = 2;
+
   @Getter @Setter private long pollingIntervalMs = 250;
 
   @Getter private final AtomicBoolean running = new AtomicBoolean(false);
 
-  private Thread workerLoopThread;
+  private final List<Thread> workerLoopThreads = new ArrayList<>();
 
   @PostConstruct
   public void init() {
     if ("worker".equalsIgnoreCase(leetkobRole) || "all".equalsIgnoreCase(leetkobRole)) {
+      int effectiveConcurrency = resolveWorkerConcurrency();
       log.info(
-          "JudgeWorker background loop enabled for role={}, sandboxRunner={}",
+          "JudgeWorker background loop enabled for role={}, concurrency={}, sandboxRunner={}",
           leetkobRole,
+          effectiveConcurrency,
           sandboxRunner.getClass().getSimpleName());
       startWorkerLoop();
     } else {
@@ -131,51 +136,72 @@ public class JudgeWorker {
     stopWorkerLoop();
   }
 
-  /** Khởi động vòng lặp Adaptive Polling trong thread ngầm. */
+  private int resolveWorkerConcurrency() {
+    return Math.max(1, Math.min(8, workerConcurrency));
+  }
+
+  /** Khởi động vòng lặp Adaptive Polling với pool luồng song song (SKIP LOCKED). */
   public synchronized void startWorkerLoop() {
     if (running.compareAndSet(false, true)) {
-      workerLoopThread =
-          new Thread(
-              () -> {
-                log.info("JudgeWorker background loop started with role={}", leetkobRole);
-                while (running.get()) {
-                  try {
-                    boolean processed = processNextJob();
-                    if (!processed) {
-                      Thread.sleep(pollingIntervalMs);
-                    }
-                  } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                  } catch (Exception ex) {
-                    log.error("Unhandled exception in JudgeWorker loop: {}", ex.getMessage(), ex);
+      int effectiveConcurrency = resolveWorkerConcurrency();
+      workerLoopThreads.clear();
+      for (int i = 1; i <= effectiveConcurrency; i++) {
+        final String threadName = "judge-worker-" + i;
+        Thread thread =
+            new Thread(
+                () -> {
+                  log.info(
+                      "JudgeWorker thread {} started with role={} (concurrency={})",
+                      threadName,
+                      leetkobRole,
+                      effectiveConcurrency);
+                  while (running.get()) {
                     try {
-                      Thread.sleep(pollingIntervalMs);
-                    } catch (InterruptedException ie) {
+                      boolean processed = processNextJob();
+                      if (!processed) {
+                        Thread.sleep(pollingIntervalMs);
+                      }
+                    } catch (InterruptedException e) {
                       Thread.currentThread().interrupt();
                       break;
+                    } catch (Exception ex) {
+                      log.error(
+                          "Unhandled exception in JudgeWorker thread {}: {}",
+                          threadName,
+                          ex.getMessage(),
+                          ex);
+                      try {
+                        Thread.sleep(pollingIntervalMs);
+                      } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                      }
                     }
                   }
-                }
-                log.info("JudgeWorker background loop terminated.");
-              },
-              "judge-worker-loop");
-      workerLoopThread.setDaemon(true);
-      workerLoopThread.start();
+                  log.info("JudgeWorker thread {} terminated.", threadName);
+                },
+                threadName);
+        thread.setDaemon(true);
+        thread.start();
+        workerLoopThreads.add(thread);
+      }
     }
   }
 
-  /** Dừng vòng lặp ngầm của Worker. */
+  /** Dừng toàn bộ luồng ngầm của Worker. */
   public synchronized void stopWorkerLoop() {
     if (running.compareAndSet(true, false)) {
-      if (workerLoopThread != null) {
-        workerLoopThread.interrupt();
+      for (Thread thread : workerLoopThreads) {
+        thread.interrupt();
+      }
+      for (Thread thread : workerLoopThreads) {
         try {
-          workerLoopThread.join(2000);
+          thread.join(2000);
         } catch (InterruptedException ignored) {
           Thread.currentThread().interrupt();
         }
       }
+      workerLoopThreads.clear();
     }
   }
 
@@ -256,8 +282,16 @@ public class JudgeWorker {
 
       SandboxRunResult sandboxResult = executeSandboxWithSpan(tracer, claimed);
 
+      // Chạy Hard Rules + LLM ngoài DB transaction để không giữ kết nối PostgreSQL trong lúc
+      // chờ HTTP LLM hoặc pacing/retry-after (tránh nghẽn HikariCP khi chạy đa luồng).
+      CheckPipelineResult pipelineResult =
+          "AC".equalsIgnoreCase(sandboxResult.judgeStatus())
+              ? evaluateConstraintsOutsideTx(claimed)
+              : null;
+
       JudgeStatusSseEvent finalEvent =
-          transactionTemplate.execute(status -> completeJob(claimed, sandboxResult));
+          transactionTemplate.execute(
+              status -> completeJob(claimed, sandboxResult, pipelineResult));
       submissionEventBroadcaster.publish(finalEvent);
       return true;
     } catch (RuntimeException ex) {
@@ -401,8 +435,9 @@ public class JudgeWorker {
         runningEvent);
   }
 
-  /** Transaction 2: Chấm ràng buộc (nếu AC), cập nhật DB nguyên tử và trả về sự kiện SSE cuối. */
-  private JudgeStatusSseEvent completeJob(ClaimedJob claimed, SandboxRunResult sandboxResult) {
+  /** Transaction 2: Lưu kết quả chấm + phán quyết nguyên tử và trả về sự kiện SSE cuối. */
+  private JudgeStatusSseEvent completeJob(
+      ClaimedJob claimed, SandboxRunResult sandboxResult, CheckPipelineResult pipelineResult) {
     JudgeJob job = judgeJobRepository.findById(claimed.jobId()).orElseThrow();
     Submission submission = submissionRepository.findById(claimed.submissionId()).orElseThrow();
 
@@ -432,8 +467,8 @@ public class JudgeWorker {
         judgeStatus,
         functionalScoreTenths);
 
-    if ("AC".equalsIgnoreCase(judgeStatus)) {
-      evaluateAndPersistConstraints(claimed, submission);
+    if (pipelineResult != null) {
+      persistConstraintResults(submission, pipelineResult);
     }
 
     OffsetDateTime now = OffsetDateTime.now();
@@ -495,7 +530,7 @@ public class JudgeWorker {
         now);
   }
 
-  private void evaluateAndPersistConstraints(ClaimedJob claimed, Submission submission) {
+  private CheckPipelineResult evaluateConstraintsOutsideTx(ClaimedJob claimed) {
     List<LabConstraint> constraints = labConstraintRepository.findByLabId(claimed.labId());
 
     List<String> piiTokens = new ArrayList<>();
@@ -521,16 +556,19 @@ public class JudgeWorker {
     BigDecimal remainingBudgetUsd = calculateRemainingBudgetUsd(claimed);
     CheckRequest checkRequest =
         CheckRequest.builder()
-            .solutionKey("submission-" + submission.getId())
+            .solutionKey("submission-" + claimed.submissionId())
             .statementMd(claimed.labStatementMd())
-            .sourceCode(submission.getSourceCode())
+            .sourceCode(claimed.sourceCode())
             .piiTokensToStrip(piiTokens)
             .constraints(constraintSpecs)
             .remainingBudgetUsd(remainingBudgetUsd)
             .modelOff(isModelOffEnabled())
             .build();
 
-    CheckPipelineResult pipelineResult = constraintCheckPipeline.check(checkRequest);
+    return constraintCheckPipeline.check(checkRequest);
+  }
+
+  private void persistConstraintResults(Submission submission, CheckPipelineResult pipelineResult) {
     submission.setStrippedCode(pipelineResult.strippedCode());
 
     persistLlmCallLogs(submission, pipelineResult.callLogs());

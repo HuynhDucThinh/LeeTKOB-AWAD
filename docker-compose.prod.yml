@@ -93,6 +93,7 @@ services:
       - .env
     environment:
       LEETKOB_ROLE: worker
+      LEETKOB_WORKER_CONCURRENCY: "2"
       LEETKOB_SANDBOX_ENABLED: "true"
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: 8081

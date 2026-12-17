@@ -25,6 +25,8 @@ app:
 
 leetkob:
   role: api
+  worker:
+    concurrency: 1
   seed:
     enabled: false
   checker:
