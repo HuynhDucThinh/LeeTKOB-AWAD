@@ -80,8 +80,9 @@ class PrometheusMetricsIntegrationTest {
 
     // 1. HTTP request rate & errors
     assertThat(body).contains("http_server_requests_seconds_count");
-    // 2. Queue depth
+    // 2. Queue depth & active worker jobs (saturation detection follow-up)
     assertThat(body).contains("leetkob_queue_depth");
+    assertThat(body).contains("leetkob_worker_active_jobs");
     // 3. Oldest queued job age
     assertThat(body).contains("leetkob_queue_oldest_job_age_seconds");
     // 4. Judge duration
