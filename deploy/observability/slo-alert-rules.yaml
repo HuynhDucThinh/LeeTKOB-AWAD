@@ -57,3 +57,47 @@ groups:
           severity: warning
           service: leetkob-worker
           slo: judge_latency_60s
+
+      - uid: leetkob-early-queue-saturation
+        title: LeeTKOB Queue Saturation Early Warning (>20 queued)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: "${DS_PROMETHEUS}"
+            model:
+              expr: "max(leetkob_queue_depth)"
+              instant: true
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: "__expr__"
+            model:
+              conditions:
+                - evaluator:
+                    params: [20]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+              type: threshold
+        for: 30s
+        noDataState: OK
+        execErrState: Alerting
+        annotations:
+          summary: "LeeTKOB early warning: judge queue backlog exceeded 20 jobs for 30s"
+          description: "Added as a detection follow-up from the 2026-12-16 baseline load-test post-mortem. Detects worker/LLM saturation ~90s earlier than the 60s SLO latency alert (queued={{ $values.A }}). Inspect leetkob_worker_active_jobs and Groq TPM throttling logs."
+        labels:
+          severity: warning
+          service: leetkob-worker
+          slo: early_queue_saturation

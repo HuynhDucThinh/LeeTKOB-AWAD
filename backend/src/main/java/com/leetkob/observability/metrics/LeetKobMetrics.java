@@ -66,6 +66,10 @@ public class LeetKobMetrics {
         .description("Number of judge jobs currently waiting in queued state")
         .register(meterRegistry);
 
+    Gauge.builder("leetkob.worker.active.jobs", this, LeetKobMetrics::queryActiveWorkerJobs)
+        .description("Number of judge jobs currently executing in running state across workers")
+        .register(meterRegistry);
+
     Gauge.builder(
             "leetkob.queue.oldest.job.age.seconds",
             this,
@@ -171,6 +175,15 @@ public class LeetKobMetrics {
       return judgeJobRepository.countByStatus("queued");
     } catch (Exception ex) {
       log.debug("Failed to query queue depth metric: {}", ex.getMessage());
+      return 0.0;
+    }
+  }
+
+  double queryActiveWorkerJobs() {
+    try {
+      return judgeJobRepository.countByStatus("running");
+    } catch (Exception ex) {
+      log.debug("Failed to query active worker jobs metric: {}", ex.getMessage());
       return 0.0;
     }
   }

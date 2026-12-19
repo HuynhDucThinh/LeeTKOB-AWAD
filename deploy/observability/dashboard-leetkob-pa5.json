@@ -142,9 +142,14 @@
           "expr": "max(leetkob_queue_depth)",
           "legendFormat": "Queued Jobs",
           "refId": "A"
+        },
+        {
+          "expr": "max(leetkob_worker_active_jobs)",
+          "legendFormat": "Active Running Jobs (Workers)",
+          "refId": "B"
         }
       ],
-      "title": "Judge Queue Depth",
+      "title": "Judge Queue Depth & Active Worker Jobs",
       "type": "timeseries"
     },
     {
