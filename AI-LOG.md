@@ -458,3 +458,19 @@
 - **Rejected (Đã từ chối):**
   - Từ chối tự host full LGTM stack trên VPS 4GB RAM để bảo toàn dung lượng RAM + Swap cho đợt Load Test 80 bài nộp đồng thời (`PA#5` Tiêu chí 4).
   - Từ chối gắn nội dung prompt hay PII sinh viên vào attributes của span `llm_call` (chỉ gắn metadata `llm.model`, `llm.tokens.*`, `llm.cost_usd`, `llm.latency_ms`, `llm.verdict`, `llm.guardrail_reason`).
+
+---
+
+## A33 — Incident Post-mortem Thật & Cải thiện Phát hiện Sớm Bão hòa Hàng đợi (`docs/pa5-postmortem-and-detection-followup`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu dữ liệu thật từ Run 1 Baseline Load Test `01b5a2b5` trong `load/RESULT.md` và `git log`):**
+  1. Ở đợt chạy Load Test 80 bài đầu tiên trên `https://leetkob.duckdns.org` (commit `0a6e149`, bắt đầu `2026-12-16T15:18:45.380Z`), API nhận đủ `80/80` bài trong `1.90s` (`0` lỗi 5xx, `0` duplicate), nhưng hàng đợi mất `579.23s` mới rút hết (`p50 = 258.26s`, `p95 = 548.01s`) do `JudgeWorker` chạy đơn luồng và gọi LLM ngay trong DB transaction khi Groq `openai/gpt-oss-120b` Free Tier (~8.000 TPM) kích hoạt chu kỳ chờ `31–42s`.
+  2. Chi phí thực tế đọc trực tiếp từ metrics/DB của hệ thống cho 1 bài lab `80` sinh viên (`1` hard rule + `1` semantic rule trên mô hình production **`groq` / `openai/gpt-oss-120b`**) là **`$0.016400`** (`before=$0.000202`, `after=$0.016602`, trung bình **`$0.000205`/bài nộp** — còn xa dưới trần `$5.00`).
+  3. Luật cảnh báo SLO cũ (`oldest_job_age > 60s` kèm `for: 1m`) mất tới `~120s` sau khi nổ tải mới báo `Firing`, và Dashboard chưa tách riêng số job đang chạy (`running`) với số job đang chờ (`queued`).
+- **Changed (Quyết định triển khai):**
+  - **Commit `45715f9` (Follow-up Detection Improvement):** Thêm metric `leetkob_worker_active_jobs` (`judgeJobRepository.countByStatus("running")`) vào `LeetKobMetrics`, bổ sung kiểm chứng trong `PrometheusMetricsIntegrationTest`, vẽ song song `Queued Jobs` vs `Active Running Jobs` trên Panel 4 của `deploy/observability/dashboard-leetkob-pa5.json`, và thêm luật cảnh báo sớm `LeeTKOB Queue Saturation Early Warning (>20 queued for 30s)` vào `deploy/observability/slo-alert-rules.yaml` (rút thời gian phát hiện từ `~120s` xuống `~30s`).
+  - **Commit C5b (Post-mortem 7 mục):** Soạn đầy đủ [`docs/postmortem/2026-12-16-worker-queue-saturation-and-llm-tpm-throttling.md`](docs/postmortem/2026-12-16-worker-queue-saturation-and-llm-tpm-throttling.md) với đủ 7 mục bắt buộc, mọi mốc Timeline (UTC + ICT) đều khớp chính xác từng giây với `load/RESULT.md` và `git log` (`0a6e149`, `e3d1a17`, `157f07a`, `fe025fb`, `45715f9`).
+- **Rejected (Đã từ chối):**
+  - Từ chối viết sự cố giả định hoặc ước lượng thời gian — mọi mốc thời gian, chỉ số độ trễ và chi phí đều trích xuất nguyên văn từ bản chạy thực nghiệm `01b5a2b5` trong `load/RESULT.md` và lịch sử commit Git thật.
+  - Từ chối để toàn bộ các mục Follow-up ở trạng thái `Planned` — đã triển khai và kiểm chứng xanh ngay Follow-up #1 (cải thiện detection) ở commit `45715f9` để gắn link trạng thái `Done` trong bảng Follow-up.
