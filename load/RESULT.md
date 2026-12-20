@@ -119,6 +119,147 @@ LOAD TEST RESULT: PASSED (80/80 finalized within limits, 0 duplicates, 0 5xx).
 
 ---
 
-## Run 2 — Post-Optimization Verification *(Pending Step 4 Worker Concurrency Commit & Redeploy)*
+## Run 2 — Post-Optimization Verification (Multi-Threaded `SKIP LOCKED` Worker Pool)
 
-- *To be populated after deploying the worker concurrency optimization commit, attaching the live Grafana Dashboard screenshot captured during the run, and linking the optimization commit.*
+- **Date & Time (UTC):** `2026-12-20T12:47:47.390Z` → `2026-12-20T12:56:44.172Z` (`19:47:47` – `19:56:44 ICT`)
+- **Run ID:** `54704e7c`
+- **Target URL:** `https://leetkob.duckdns.org`
+- **Target Commit / Tag:** [`9a89a03`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/9a89a03) (`pa5`, deployed `2026-12-19T08:27:07.000Z`) — includes worker concurrency & transaction optimization commit [`157f07a`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/157f07a) (merged in PR #46 [`fe025fb`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/fe025fb)) and active-worker observability metric commit [`45715f9`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/45715f9) (merged in PR #47 [`9a89a03`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/9a89a03)).
+- **Lab & Accounts:** `Lab 99` (`1` Hard Rule `C1`, `1` Semantic Rule `C2`, `cost_cap_usd = 5.00`), `80` distinct student accounts (`load-stu-01@leetkob.edu` .. `load-stu-80@leetkob.edu`), full C++ Docker Sandbox (`M1–M9`) enabled, `LEETKOB_WORKER_CONCURRENCY=4`.
+- **Exact Command Executed (no mounts, network-only container):**
+  ```sh
+  docker build -t leetkob-load ./load
+  docker run --rm \
+    -e BASE_URL="https://leetkob.duckdns.org" \
+    -e LAB_ID="99" \
+    -e STUDENT_PASSWORD="LoadTest@123" \
+    -e TA_EMAIL="load-ta@leetkob.edu" \
+    -e TA_PASSWORD="LoadTa@123" \
+    leetkob-load
+  ```
+
+### Script Output (Run 2)
+
+```text
+============================================================
+LeeTKOB PA#5 — 80-Submission Concurrent Load Test
+============================================================
+Run ID       : 54704e7c
+Started At   : 2026-12-20T12:47:47.390Z
+Base URL     : https://leetkob.duckdns.org
+Lab ID       : 99
+Students     : 80 (load-stu-01..80@leetkob.edu)
+Timeout      : 900s
+
+Target Version: {"commit":"9a89a03","tag":"pa5","deployedAt":"2026-12-19T08:27:07.000Z"}
+[1/4] Authenticating TA (load-ta@leetkob.edu) and 80 student accounts...
+Authenticated 80/80 distinct student accounts.
+[2/4] Firing 80 concurrent submissions (target <= 10s)...
+Burst complete in 2.75s (2745ms) — accepted=80/80, failed=0, 429_retries=0, 5xx=0.
+[3/4] Waiting for 80 submissions to reach final judge result...
+  [3.4s] Finalized: 0/80
+  [15.1s] Finalized: 7/80
+  [25.9s] Finalized: 8/80
+  [36.6s] Finalized: 8/80
+  [47.2s] Finalized: 8/80
+  [57.9s] Finalized: 8/80
+  [68.6s] Finalized: 10/80
+  [79.3s] Finalized: 18/80
+  [90.2s] Finalized: 18/80
+  [100.8s] Finalized: 18/80
+  [111.5s] Finalized: 18/80
+  [122.1s] Finalized: 18/80
+  [132.7s] Finalized: 18/80
+  [143.4s] Finalized: 27/80
+  [154.1s] Finalized: 28/80
+  [164.8s] Finalized: 28/80
+  [175.7s] Finalized: 28/80
+  [186.3s] Finalized: 28/80
+  [197.0s] Finalized: 34/80
+  [207.5s] Finalized: 36/80
+  [218.2s] Finalized: 37/80
+  [228.8s] Finalized: 39/80
+  [239.4s] Finalized: 40/80
+  [249.9s] Finalized: 42/80
+  [260.5s] Finalized: 43/80
+  [271.3s] Finalized: 45/80
+  [281.9s] Finalized: 46/80
+  [292.5s] Finalized: 48/80
+  [303.1s] Finalized: 49/80
+  [313.7s] Finalized: 51/80
+  [324.3s] Finalized: 53/80
+  [334.9s] Finalized: 54/80
+  [345.5s] Finalized: 56/80
+  [356.1s] Finalized: 57/80
+  [366.7s] Finalized: 59/80
+  [377.3s] Finalized: 60/80
+  [388.1s] Finalized: 62/80
+  [398.7s] Finalized: 63/80
+  [409.2s] Finalized: 65/80
+  [419.8s] Finalized: 66/80
+  [430.4s] Finalized: 68/80
+  [441.0s] Finalized: 69/80
+  [451.7s] Finalized: 71/80
+  [462.2s] Finalized: 72/80
+  [472.9s] Finalized: 74/80
+  [483.5s] Finalized: 75/80
+  [494.1s] Finalized: 77/80
+  [504.7s] Finalized: 78/80
+[4/4] Collecting post-run metrics (duplicates, LLM calls, cost)...
+
+==================== LOAD TEST SUMMARY ====================
+Submissions sent          : 80 in 2.75s (2745ms)
+Submissions accepted      : 80/80
+Reached final result      : 80/80 {"AC":80}
+Failed submissions        : 0 {}
+429 retries / 5xx count   : 0 retries / 0 5xx
+Created twice (duplicates): 0
+Latency (client) p50/p95  : p50=235.00s (235004ms) | p95=487.62s (487619ms)
+Latency (server) p50/p95  : p50=231.06s (231065ms) | p95=484.10s (484101ms)
+Queue drain time          : 515.16s (515157ms)
+Reached model             : 80 (cost-cap skipped: 0, model-off skipped: 0)
+Model calls cost (USD)    : delta=$0.016443 (before=$0.033005, after=$0.049448, cap=$5)
+===========================================================
+
+LOAD TEST RESULT: PASSED (80/80 finalized within limits, 0 duplicates, 0 5xx).
+```
+
+### Before vs After Optimization Comparison
+
+| Metric | Run 1 (`0a6e149` — Single-Threaded) | Run 2 (`9a89a03` — 4-Thread Pool `157f07a`) | Improvement / Status |
+| :--- | :---: | :---: | :--- |
+| Burst send duration (`<= 10s`) | `1.90s` (`80/80` accepted) | `2.75s` (`80/80` accepted) | **PASS** (`<= 10s`) |
+| Finalized submissions (`<= 15m`) | `80/80` (`AC: 80`) | `80/80` (`AC: 80`) | **PASS** (`100%`) |
+| Failed / `429` retries / `5xx` / Duplicates | `0` / `0` / `0` / `0` | `0` / `0` / `0` / `0` | **PASS** (0 errors, 0 duplicates) |
+| Client latency `p50` / `p95` | `258.26s` / `548.01s` | **`235.00s` / `487.62s`** | **-9.0% p50 / -11.0% p95 (`-60.39s`)** |
+| Server latency `p50` / `p95` | `256.93s` / `545.15s` | **`231.06s` / `484.10s`** | **-10.1% p50 / -11.2% p95 (`-61.05s`)** |
+| Queue drain time | `579.23s` (`9m 39s`) | **`515.16s` (`8m 35s`)** | **-11.1% (`-64.07s` faster)** |
+| Reached LLM model / Cost-cap `unsure` | `80` / `0` | **`80` / `0`** | **0 submissions skipped or forced to `unsure`** |
+| Model call cost (`delta USD`) | `$0.016400` | **`$0.016443`** | Far below `$5.00` lab cost cap (`0.33%` of cap) |
+
+### Optimization Summary & Cost-Cap / `unsure` Verification
+
+1. **Optimization Applied ([`157f07a`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/157f07a)):**
+   - Replaced the single-threaded `JudgeWorker` loop with a configurable multi-threaded `FOR UPDATE SKIP LOCKED` pool (`LEETKOB_WORKER_CONCURRENCY=4` in `docker-compose.prod.yml`), keeping all 9 Docker C++ Sandbox isolation flags (`M1–M9`) and `exact-once` (`Q1`) guarantees intact.
+   - Moved `ConstraintCheckPipeline.check(...)` (hard rules + synchronous Groq LLM HTTP call) outside the SQL transaction so HikariCP database connections are never held while waiting on upstream Groq TPM pacing.
+   - Result: Eliminated `~64.07s` of sequential sandbox compilation/execution overhead across the 80-submission burst (`579.23s → 515.16s`, `p95` improved by `60.39s`). The remaining ~8.5 minutes is the irreducible upstream Groq Free Tier (~8,000 TPM) token budget floor for ~80,000 total tokens across 80 submissions.
+2. **Cost Cap & `unsure` Behavior:**
+   - Configured lab cost cap for `Lab 99` is `$5.00`. Total run delta was **`$0.016443`** (`before=$0.033005`, `after=$0.049448`), leaving >99% headroom.
+   - **`0` submissions** were skipped by the cost cap (`costCapTriggeredSubmissions = 0`, `modelOffSubmissions = 0`) and **`0` review items** from this run were forced to `unsure` due to cost cap (`reviewQueueUnsureCount = 0`).
+
+### Grafana Cloud Dashboard Screenshots (Captured Live During & After Run 2)
+
+#### 1. Live Mid-Run Snapshot (Queue Actively Draining, `HTTP Errors = 0`, `Judge Duration p50/p95 = 30s <= 60s SLO`)
+![Grafana Dashboard Mid-Run Snapshot](screenshots/run2-dashboard-midrun.png)
+
+#### 2. Post-Run Full Curve — HTTP Request Rate, HTTP Errors (`0 req/s`), Judge Duration vs 60s SLO
+![Grafana Dashboard Post-Run Top Panels](screenshots/run2-dashboard-top.png)
+
+#### 3. Post-Run Full Curve — Judge Queue Depth (Spike to ~76 & Clean Drain to `0`) & Age of Oldest Queued Job
+![Grafana Dashboard Post-Run Queue Panels](screenshots/run2-dashboard-queue.png)
+
+#### 4. Post-Run Full Curve — LLM Calls (`0` Error / `0` Timeout), LLM Latency & Share of Unsure Verdicts
+![Grafana Dashboard Post-Run LLM Panels](screenshots/run2-dashboard-llm.png)
+
+#### 5. Post-Run Full Curve — LLM Spend vs Configured Cost Cap (`$5.00` Lab Cap / Cumulative Cap)
+![Grafana Dashboard Post-Run Spend Panel](screenshots/run2-dashboard-spend.png)
