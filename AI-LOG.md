@@ -458,3 +458,22 @@
 - **Rejected (Đã từ chối):**
   - Từ chối tự host full LGTM stack trên VPS 4GB RAM để bảo toàn dung lượng RAM + Swap cho đợt Load Test 80 bài nộp đồng thời (`PA#5` Tiêu chí 4).
   - Từ chối gắn nội dung prompt hay PII sinh viên vào attributes của span `llm_call` (chỉ gắn metadata `llm.model`, `llm.tokens.*`, `llm.cost_usd`, `llm.latency_ms`, `llm.verdict`, `llm.guardrail_reason`).
+
+---
+
+## A33 — Appeals Contract Tests, Docker Load Test Runner, Tối ưu Worker Pool Đa luồng & Kiểm chứng Run 2 (`feat/pa5-load-runner-and-appeals`, `docs/pa5-load-run2-and-ai-log`)
+
+- **Thành viên thực hiện:** Huỳnh Đức Thịnh (`23120199` — TV2) · **Công cụ AI:** Antigravity.
+- **Observed (Phát hiện thực tế qua kiểm thử chịu tải & kiểm toán mã nguồn):**
+  1. **Nghẽn kép ở Load Test Run 1 (`Run 01b5a2b5`, commit `0a6e149`):** Tầng API + Caddy + PostgreSQL tiếp nhận trọn vẹn `80/80` bài nộp trong `1.90s` (`0` lỗi, `0` `429`, `0` `5xx`, `0` duplicate), nhưng hàng đợi mất tới **`579.23s`** (`p95 = 548.01s`) mới xả sạch. Đối chiếu mã nguồn [`JudgeWorker.java`](backend/src/main/java/com/leetkob/worker/JudgeWorker.java) phát hiện hai nguyên nhân kỹ thuật: worker chạy **đơn luồng** tuần tự từng bài, và lời gọi đồng bộ tới Groq (`ConstraintCheckPipeline.check(...)`) nằm **bên trong DB transaction** nên mỗi khi Groq Free Tier (~8.000 TPM) kích hoạt chu kỳ điều tiết `31–42s`, worker vừa giữ chặt kết nối HikariCP vừa không thể biên dịch/chạy C++ Docker Sandbox (`M1–M9`) song song cho các bài kế tiếp.
+  2. **Kiểm chứng cải thiện ở Load Test Run 2 (`Run 54704e7c`, commit `9a89a03`):** Sau khi deploy bản tối ưu đa luồng `LEETKOB_WORKER_CONCURRENCY=4` (`157f07a`), `80/80` bài được phát trong `2.75s` và đạt `80/80 AC` (`0` lỗi, `0` `5xx`, `0` duplicate, `0` bài bị cost cap đẩy sang `unsure`), rút thời gian xả hàng đợi từ **`579.23s` xuống `515.16s` (nhanh hơn `64.07s` / `-11.1%`)** và rút `p95` client từ **`548.01s` xuống `487.62s` (`-11.0%`)**; chi phí thực tế của đợt chạy 80 bài là **`$0.016443`** trên mức trần `$5.00` của `Lab 99`.
+  3. **Ràng buộc biên của luồng Appeals:** Xác nhận và bổ sung kiểm thử hợp đồng cho đầy đủ kịch bản TA từ chối kèm lý do (`reject` với `reason`), mở lại và chấp nhận (`reopen` → `accept`), cập nhật nguyên tử điểm đã công bố (`published_marks`) và chặn tạo trùng lặp/cập nhật sai điểm.
+- **Changed (Quyết định triển khai):**
+  - **Commit `3207d5c` (PR #46):** Bổ sung test trong `ReviewQueueAndAppealsIntegrationTest.java` kiểm chứng luồng `reject` kèm lý do, `reopen → accept`, và tính bất biến khi cập nhật điểm công bố.
+  - **Commit `36aaae4` & `e3d1a17` (PR #46):** Tạo Dockerized load test runner không dùng thư viện ngoài và không cần mount volume (`load/Dockerfile`, `load/load-test.mjs`, `load/README.md`), chạy baseline Run 1 và ghi nhận phân tích điểm nghẽn vào `load/RESULT.md`.
+  - **Commit `157f07a` (PR #46 `fe025fb`):** Nâng cấp `JudgeWorker` lên pool đa luồng cấu hình qua `LEETKOB_WORKER_CONCURRENCY` (`4` trên production) kết hợp khóa dòng `SELECT ... FOR UPDATE SKIP LOCKED` và tách `ConstraintCheckPipeline.check(...)` ra ngoài giao dịch SQL; cập nhật `backend/.env.example`, `application.yml`, và `docker-compose.prod.yml`.
+  - **Commit 6 (`docs/pa5-load-run2-and-ai-log`):** Chạy kiểm chứng Load Test Run 2 trên production `9a89a03`, lưu 5 ảnh chụp Grafana Cloud Dashboard (lúc đang xả tải và sau khi xả sạch về `0`) vào `load/screenshots/`, cập nhật bảng so sánh trước/sau & xác nhận cost cap / `unsure` trong `load/RESULT.md` và hoàn thiện mục `A33` trong `AI-LOG.md`.
+- **Rejected (Đã từ chối):**
+  - Từ chối tắt hoặc nới lỏng bất kỳ lớp cô lập nào của C++ Docker Sandbox (`M1–M9`: `--network none`, `--read-only`, `--pids-limit`, `--memory`, `no-new-privileges`) hay bật `MODEL_OFF=true` để ép thời gian xả tải nhanh giả tạo.
+  - Từ chối đặt `LEETKOB_WORKER_CONCURRENCY` quá cao (ví dụ `16–32`) trên VPS 4GB RAM để tránh tranh chấp OOM giữa nhiều container C++ Sandbox chạy đồng thời; chọn mức an toàn `4` luồng.
+  - Từ chối bỏ qua kiểm tra `Idempotency-Key` hoặc retry mù quáng khi có lỗi mạng trong `load/load-test.mjs` để bảo đảm `0` bài nộp bị nhân đôi.
