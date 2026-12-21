@@ -1,7 +1,8 @@
-# Biến môi trường & Bí mật (TUYỆT ĐỐI KHÔNG COMMIT .env)
+# Biến môi trường & Bí mật (TUYỆT ĐỐI KHÔNG COMMIT .env hoặc ACCESS.md)
 .env
 .env.*
 !.env.example
+ACCESS.md
 backend/.env
 backend/.env.*
 !backend/.env.example

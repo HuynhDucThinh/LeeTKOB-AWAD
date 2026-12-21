@@ -477,3 +477,24 @@
   - Từ chối tắt hoặc nới lỏng bất kỳ lớp cô lập nào của C++ Docker Sandbox (`M1–M9`: `--network none`, `--read-only`, `--pids-limit`, `--memory`, `no-new-privileges`) hay bật `MODEL_OFF=true` để ép thời gian xả tải nhanh giả tạo.
   - Từ chối đặt `LEETKOB_WORKER_CONCURRENCY` quá cao (ví dụ `16–32`) trên VPS 4GB RAM để tránh tranh chấp OOM giữa nhiều container C++ Sandbox chạy đồng thời; chọn mức an toàn `4` luồng.
   - Từ chối bỏ qua kiểm tra `Idempotency-Key` hoặc retry mù quáng khi có lỗi mạng trong `load/load-test.mjs` để bảo đảm `0` bài nộp bị nhân đôi.
+
+---
+
+## A34 — Incident Post-mortem, Cải thiện Detection, Đo Chi phí Thực tế Production & Cô lập `ACCESS.md` (`docs/pa5-postmortem-and-detection-followup`, `docs/pa5-access-gitignore-and-ai-log`)
+
+- **Thành viên thực hiện:** Trà Văn Sỹ (`23120197` — TV1) · **Công cụ AI:** Antigravity.
+- **Observed (Đối chiếu dữ liệu thật từ hệ thống Production `https://leetkob.duckdns.org` và Grafana Cloud):**
+  1. **Sự cố thật & bằng chứng khớp lịch sử:** Ở đợt Load Test baseline (`Run 01b5a2b5`, `2026-12-16T15:18:45Z`, commit `0a6e149`), API tiếp nhận `80/80` bài trong `1.90s` (`0` lỗi `5xx`, `0` duplicate), nhưng hàng đợi mất `579.23s` mới xả hết (`p95 = 548.01s`), làm SLO Alert `LeeTKOB Judge Latency SLO Breach (>60s)` kích hoạt sau `~120s` (`60s` ngưỡng + `1m` pending). Khi viết bản nháp post-mortem đầu tiên, trợ lý AI xuất bằng tiếng Anh thay vì tiếng Việt đồng nhất với các tài liệu khác của nhóm — đã được phát hiện và chuyển toàn bộ nội dung sang tiếng Việt ở commit `cdb13f6`.
+  2. **Mô hình chạy Production & Chi phí thực tế đọc từ Metrics (không ước lượng):**
+     - **Mô hình Production:** `groq` / `openai/gpt-oss-120b` (`MODEL_PROVIDER=groq`, `MODEL_NAME=openai/gpt-oss-120b`).
+     - **Chi phí thực tế cho 1 bài Lab `80` sinh viên** (`1` Hard Rule + `1` Semantic Rule, đo trực tiếp từ `leetkob_llm_spend_usd` và bảng `llm_call_logs` trong `load/RESULT.md`):
+       - Run 1 (`01b5a2b5`): **`$0.016400`** (`before=$0.000202`, `after=$0.016602`, trung bình **`$0.000205`/bài nộp**).
+       - Run 2 (`54704e7c`): **`$0.016443`** (`before=$0.033005`, `after=$0.049448`, trung bình **`$0.000206`/bài nộp**, chiếm `0.33%` trần `$5.00` của `Lab 99`).
+  3. **Kiểm toán bảo mật Log & Cô lập `ACCESS.md`:** Cần bảo đảm tuyệt đối `ACCESS.md` (chứa mật khẩu chấm điểm & tài khoản read-only Grafana Cloud) chỉ nằm trong file `.zip` nộp bài và không bao giờ lọt vào lịch sử Git; đồng thời quét log JSON thực tế trên server (`leetkob-api` và `leetkob-worker`) xác nhận `0` dòng lộ `MODEL_API_KEY` (`gsk_...`), `JWT_SECRET`, `Authorization` hay tên/MSSV sinh viên trong prompt.
+- **Changed (Quyết định triển khai):**
+  - **Commit `45715f9` (Follow-up Detection — PR #47):** Bổ sung gauge `leetkob_worker_active_jobs` trong `LeetKobMetrics` + test trong `PrometheusMetricsIntegrationTest`, vẽ song song `Queued Jobs` vs `Active Running Jobs` trên Dashboard JSON và thêm luật cảnh báo sớm `LeeTKOB Queue Saturation Early Warning (>20 queued for 30s)` trong `deploy/observability/slo-alert-rules.yaml` (rút thời gian phát hiện bão hòa từ `~120s` xuống `~30s`).
+  - **Commit `ab358ef` & `cdb13f6` (PR #47):** Hoàn thiện báo cáo sự cố 7 mục tại [`docs/postmortem/2026-12-16-worker-queue-saturation-and-llm-tpm-throttling.md`](docs/postmortem/2026-12-16-worker-queue-saturation-and-llm-tpm-throttling.md) với đầy đủ mốc thời gian UTC + ICT gắn bằng chứng commit/log thật và Follow-up #1 trạng thái `Done` (`45715f9`).
+  - **Nhánh `docs/pa5-access-gitignore-and-ai-log`:** Thêm `ACCESS.md` vào `.gitignore`, soạn `ACCESS.md` cục bộ (gitignored) cho bộ tài khoản chấm điểm & Grafana Cloud `Viewer`, cập nhật mục `A34` này sau khi xác nhận quét log server sạch `0` rò rỉ (audit log ngày `20/12/2026` trên VPS AWS Lightsail `docker compose -f docker-compose.prod.yml logs leetkob-api leetkob-worker | grep -E "gsk_|MODEL_API_KEY|JWT_SECRET|DEMO_AUTH_TOKEN|Authorization: Bearer|student_name|23120197|23120199|23120228" | wc -l` trả về **`0`**).
+- **Rejected (Đã từ chối):**
+  - Từ chối commit `ACCESS.md` hoặc dùng tài khoản Admin Grafana Cloud cho mục đích chấm điểm — bắt buộc tách tài khoản `Viewer` (read-only) riêng và chặn `ACCESS.md` ngay trong `.gitignore`.
+  - Từ chối điền con số chi phí ước lượng trên giấy vào `AI-LOG.md` — chỉ ghi nhận số đo thực tế đọc từ metrics của 2 lần chạy 80 bài (`$0.016400` và `$0.016443`).
