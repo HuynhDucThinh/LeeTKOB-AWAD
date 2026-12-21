@@ -498,3 +498,19 @@
 - **Rejected (Đã từ chối):**
   - Từ chối commit `ACCESS.md` hoặc dùng tài khoản Admin Grafana Cloud cho mục đích chấm điểm — bắt buộc tách tài khoản `Viewer` (read-only) riêng và chặn `ACCESS.md` ngay trong `.gitignore`.
   - Từ chối điền con số chi phí ước lượng trên giấy vào `AI-LOG.md` — chỉ ghi nhận số đo thực tế đọc từ metrics của 2 lần chạy 80 bài (`$0.016400` và `$0.016443`).
+
+---
+
+## A35 — Nhúng Commit Hash `/v1/version` & Footer, Seed 80 Tài khoản, Appeal UI, Deploy/Rollback & Hoàn thiện Hồ sơ Bàn giao `PA#5` (`feat/pa5-dat-wave1-2`, `docs/pa5-handover`, `docs/pa5-final-handover`)
+
+- **Thành viên thực hiện:** Lê Trung Thành Đạt (`23120228` — TV3) & Huỳnh Đức Thịnh (`23120199` — TV2) · **Công cụ AI:** Antigravity.
+- **Observed (Phát hiện thực tế khi triển khai & rà soát bàn giao `PA#5`):**
+  1. **Khớp đường dẫn SSE & mã trích dẫn FAQ trong `PA5.md`:** Bản nháp đầu tiên của [`PA5.md`](PA5.md) (PR #49 `8214521`) ghi đường dẫn SSE là `/v1/submissions/{id}/stream` và chưa liệt kê cụ thể mã từng mục FAQ cũng như URL trực tiếp tới Grafana Cloud; khi đối chiếu trực tiếp với [`deploy/caddy/Caddyfile`](deploy/caddy/Caddyfile) (dòng 11: `@sse path /v1/submissions/*/events`) và [FAQ chính thức của Product Owners (`tkob-team/LeeTKOB-FAQ`)](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md) đã phát hiện và chuẩn hóa sang `/v1/submissions/{id}/events` kèm trích dẫn chính xác `FAQ-01`, `FAQ-02`, `FAQ-08`..`FAQ-14` (đặc biệt `FAQ-14` + `FAQ-12`: sinh viên không tự mở lại khiếu nại bị bác, còn TA được quyền Reopen & Accept kèm lý do).
+  2. **Kiểm chứng tài khoản chấm điểm trong `ACCESS.md` trước khi bàn giao:** Chạy kiểm thử đăng nhập trực tiếp qua `POST https://leetkob.duckdns.org/api/auth/login` xác nhận cả 6 tài khoản (`admin@leetkob.edu`, `ta1@leetkob.edu`, `ta2@leetkob.edu`, `student1@leetkob.edu`, `student2@leetkob.edu`, `load-ta@leetkob.edu`) đều hoạt động bình thường trên production, đồng thời `git log --all -- ACCESS.md` trả về rỗng `0` commit.
+  3. **Kiểm tra trạng thái `SELF_ASSESSMENT_REPORT.md` & Post-mortem Follow-up:** Phát hiện `SELF_ASSESSMENT_REPORT.md` vẫn đang giữ nội dung của cột mốc `PA#4` và Follow-up #2 trong báo cáo post-mortem vẫn để `In Progress` dù Load Test Run 2 (`ea122b0`, PR #48) đã hoàn tất; đã cập nhật đồng bộ toàn bộ sang trạng thái hoàn thiện của `PA#5`.
+- **Changed (Quyết định triển khai):**
+  - **PR #45 (`0a6e149`):** Truyền build arg `GIT_COMMIT` vào backend & frontend Dockerfiles (`4fe3ac8`, `fa3906e`, `73a3633`), bổ sung `VersionFooter.tsx` hiển thị mã commit trên mọi trang (`db80cd0`, `f4f3cee`, `e3a133b`), thêm bộ seed idempotent 80 tài khoản sinh viên + `Lab 99` (`4149c88`, `14a0df5`, `ea3628e`), hoàn thiện UI Appeal có lý do từ chối và Reopen & Accept (`5513f9a`, `7b83345`), viết script 1 lệnh [`scripts/deploy.sh`](scripts/deploy.sh) (`012bd3c`) và [`scripts/rollback.sh`](scripts/rollback.sh) (`54205b1`).
+  - **PR #49 (`55527ac`) & Nhánh `docs/pa5-final-handover`:** Biên soạn và chuẩn hóa [`PA5.md`](PA5.md) (đủ 7 mục kèm mã `FAQ-01..14`, đường dẫn SSE `/events`, link Grafana Cloud Portal/Dashboard/Alerting), chốt Follow-up #2–#3 sang `Done` trong báo cáo post-mortem, viết lại [`SELF_ASSESSMENT_REPORT.md`](SELF_ASSESSMENT_REPORT.md) cho đủ 6 tiêu chí `PA#5` (tổng `100/100`), và bổ sung mục `A35` vào `AI-LOG.md`.
+- **Rejected (Đã từ chối):**
+  - Từ chối hardcode mã commit tĩnh trong giao diện hoặc trong `/v1/version` — buộc đọc từ biến build/runtime `GIT_COMMIT` / `LEETKOB_VERSION_COMMIT` để phản ánh đúng trạng thái sau mỗi lần deploy hoặc rollback.
+  - Từ chối đặt mật khẩu của tài khoản Grafana Cloud `Viewer` hay tài khoản ứng dụng vào `PA5.md` — chỉ giữ đường dẫn URL công khai trong `PA5.md` và cô lập toàn bộ thông tin đăng nhập trong `ACCESS.md` (gitignored, chỉ đi kèm trong gói `.zip`).

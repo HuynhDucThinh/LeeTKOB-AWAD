@@ -58,13 +58,16 @@ Script [`scripts/deploy.sh`](scripts/deploy.sh) tự động:
 
 ## 3. Các mục FAQ của Product Owner cho Tiêu chí 2 (Publishing, Appeals, Real-time)
 
-Nhóm triển khai và kiểm thử tự động luồng **Human Gate → Publish → Appeals** tuân thủ các quy tắc FAQ sau:
+Nhóm triển khai và kiểm thử tự động luồng **Human Gate → Publish → Appeals** tuân thủ chặt chẽ [FAQ chính thức của nhóm Product Owners (`tkob-team/LeeTKOB-FAQ`)](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md):
 
-1. **Chặn phúc khảo trước khi công bố điểm (*Early Appeal Guard*):** Sinh viên chỉ được gửi Appeal sau khi bài Lab đã được TA bấm **Publish** (`publications` tồn tại). Gửi trước Publish bị từ chối ở tầng API với `409 Conflict` (`appeal-before-publish` theo RFC 9457).
-2. **Cô lập quyền sở hữu bài nộp (*Cross-Student Appeal Guard*):** Student A không thể gửi Appeal cho bài nộp của Student B (`404 not-found`, không làm rò rỉ thông tin bài nộp của sinh viên khác).
-3. **Bắt buộc lý do & dấu vết kiểm toán (*Mandatory Reason & Audit Metadata*):** Khi TA **Reject** hoặc **Accept** một Appeal, hệ thống bắt buộc nhập `decisionReason` (cả trên UI [`TaAppealsPage.tsx`](frontend/src/pages/ta/TaAppealsPage.tsx) lẫn API [`AppealServiceImpl.java`](backend/src/main/java/com/leetkob/service/impl/AppealServiceImpl.java)), đồng thời lưu đầy đủ `decidedBy`, `decidedAt`, `decisionReason` và hiển thị rõ lý do từ chối cho sinh viên tại [`StudentLabDetailPage.tsx`](frontend/src/pages/student/StudentLabDetailPage.tsx).
-4. **Mở lại Appeal đã từ chối (*Reopen Rejected Appeal → Accept*):** TA có thể **Reopen & Accept** một Appeal đã `rejected` trước đó; hệ thống cập nhật trạng thái `review_items` sang `pass` và cộng hoàn lại phần điểm trừ vào `published_marks` một cách idempotent (không cộng trùng nếu gọi lại).
-5. **Trạng thái chấm Real-time qua SSE:** Luồng SSE (`/v1/submissions/{id}/stream`) qua Caddy (`flush_interval -1`) và Nginx (`X-Accel-Buffering: no`) đẩy trực tiếp chuyển đổi `queued → running → final` về trình duyệt sinh viên không cần reload trang.
+1. **Phân quyền lớp & Cô lập dữ liệu (`FAQ-01`):** Mỗi TA chỉ quản lý và công bố điểm cho lớp được phân công (`ta_classes`); sinh viên chỉ xem và khiếu nại bài nộp của chính mình. Khi Student 1 thử khiếu nại bài nộp của Student 2 (*Cross-Student Appeal Guard*), API trả về `404 not-found` theo RFC 9457 (không làm rò rỉ sự tồn tại bài nộp của sinh viên khác).
+2. **Ẩn kết quả soát ràng buộc trước khi Publish & Chặn phúc khảo sớm (`FAQ-02`, `FAQ-08`, `FAQ-13`):** Trước khi TA bấm **Publish**, sinh viên chỉ thấy trạng thái chấm chức năng (`queued → running → AC/WA/TLE/MLE/RE/CE`) và hoàn toàn không thấy `constraint_verdicts`, `deduction` hay `evidence`. Gửi Appeal trước khi Publish bị chặn ở tầng API với `409 Conflict` (`appeal-before-publish` theo RFC 9457).
+3. **Điều kiện Publish & Tính Idempotent (`FAQ-09`, `FAQ-10`, `FAQ-11`, `FAQ-12`):** Mọi `violation`, mọi `unsure` và mẫu ngẫu nhiên `ceil(10%)` bài `pass` phải có quyết định duyệt của TA trước khi Publish (`409 reviews-pending` nếu còn mục chờ). Nhấn Publish nhiều lần là idempotent; không có thao tác huỷ công bố.
+4. **Quy tắc Khiếu nại, Bắt buộc Lý do & Mở lại bởi TA (`FAQ-12`, `FAQ-13`, `FAQ-14`):**
+   - Sinh viên khiếu nại từng khoản trừ sau khi công bố (`FAQ-13`), bắt buộc có giải thích.
+   - Khi TA **Reject** hoặc **Accept**, hệ thống bắt buộc nhập `decisionReason` (cả trên UI [`TaAppealsPage.tsx`](frontend/src/pages/ta/TaAppealsPage.tsx) lẫn API [`AppealServiceImpl.java`](backend/src/main/java/com/leetkob/service/impl/AppealServiceImpl.java)), lưu đủ `decidedBy`, `decidedAt`, `decisionReason` và hiển thị rõ lý do từ chối cho sinh viên tại [`StudentLabDetailPage.tsx`](frontend/src/pages/student/StudentLabDetailPage.tsx).
+   - Tuân thủ `FAQ-14` + `FAQ-12`: **sinh viên không thể tự mở lại** khiếu nại đã bị bác (mỗi khoản trừ chỉ khiếu nại một lần), nhưng **TA có quyền Reopen & Accept** để tự sửa sai nếu nhận ra mình bác nhầm; thao tác cập nhật trạng thái `review_items` sang `pass` và hoàn lại điểm trừ trong `published_marks` một cách idempotent, có lưu vết người quyết định, thời gian và lý do.
+5. **Trạng thái chấm Real-time qua SSE:** Luồng SSE (`/v1/submissions/{id}/events`) đi qua Caddy Edge Gateway ([`deploy/caddy/Caddyfile`](deploy/caddy/Caddyfile), cấu hình `flush_interval -1`, `read_timeout 0`, `write_timeout 0`, không nén gzip/zstd) đẩy tức thời sự kiện chuyển đổi `queued → running → final` về trình duyệt sinh viên **không cần reload trang**.
 
 ---
 
@@ -72,12 +75,15 @@ Nhóm triển khai và kiểm thử tự động luồng **Human Gate → Publis
 
 Hệ thống sử dụng **Grafana Alloy** (`leetkob-alloy`, giới hạn `128M` RAM trong `leetkob-net`) thu thập dữ liệu từ `leetkob-api` và `leetkob-worker` đẩy lên **Grafana Cloud** (Prometheus/Mimir, Loki, Tempo). Endpoint `/actuator/prometheus` không mở công khai qua Caddy mà chỉ truy cập trong mạng nội bộ Docker.
 
+- **Grafana Cloud Portal:** <https://earnestalbacore3314.grafana.net/>
+- **Dashboard chính (PA#5 — đủ 9 panels, bao gồm `LLM Spend vs Configured Cost Cap`):** <https://earnestalbacore3314.grafana.net/d/leetkob-pa5-overview/leetkob-e28094-production-observability-pa23-5?from=now-1h&to=now&timezone=browser&refresh=15s>
+- **Alerting & State History (SLO Alert đã từng kích hoạt):** <https://earnestalbacore3314.grafana.net/alerting/grafana/ag7flz9x2o3y8b/view>
 - **Hướng dẫn thiết lập & truy vấn:** [`deploy/observability/README.md`](deploy/observability/README.md)
-- **Dashboard JSON (9 panels, bao gồm `LLM spend vs cap`):** [`deploy/observability/dashboard-leetkob-pa5.json`](deploy/observability/dashboard-leetkob-pa5.json)
+- **Dashboard JSON nguồn:** [`deploy/observability/dashboard-leetkob-pa5.json`](deploy/observability/dashboard-leetkob-pa5.json)
 - **Truy vết theo 1 `submission_id`:**
   - **Logs (Grafana Cloud → Explore → Loki):** `{service=~"leetkob-.*"} | submissionId="<SUBMISSION_ID>"` (JSON chuẩn gồm `level`, `time`, `service`, `traceId`, `submissionId`, đã lọc sạch `MODEL_API_KEY`, `JWT_SECRET`, prompt thô và PII sinh viên).
   - **Traces (Grafana Cloud → Explore → Tempo):** Dùng `traceId` từ dòng log để xem trace W3C liền mạch xuyên qua `judge_jobs`: `http_submit` → `queue_wait` → `worker_claim` → `sandbox_execute` → `hard_rules` → `llm_call` (`llm.model`, `llm.tokens.prompt`, `llm.tokens.completion`, `llm.cost_usd`) → `save_verdict`.
-- **Tài khoản chấm bài (Read-only `Viewer`):** Ghi trong `ACCESS.md` (kèm trong file `.zip` nộp bài).
+- **Tài khoản chấm bài (Read-only `Viewer`):** Ghi trong `ACCESS.md` (đi kèm trong file `.zip` nộp bài, không commit vào Git).
 
 ---
 
