@@ -6,6 +6,7 @@ import { getProblemError } from '@/lib/apiError'
 import type { AppealItem } from '@/types/appeal'
 import type { ProblemDetail } from '@/types/problem'
 import { ProblemBanner } from '@/components/common/ProblemBanner'
+import { AppealHistory } from '@/components/common/AppealHistory'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { formatDeduction, formatUtcDate } from '@/lib/utils'
 
@@ -160,6 +161,8 @@ export function TaAppealsPage() {
                     {selected.decidedAt ? ` · ${formatUtcDate(selected.decidedAt)}` : ''}
                   </p>
                 </div>
+
+                <AppealHistory history={selected.history} />
 
                 {selected.status === 'rejected' && (
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">

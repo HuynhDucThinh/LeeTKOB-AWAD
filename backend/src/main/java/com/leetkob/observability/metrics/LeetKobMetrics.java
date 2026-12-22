@@ -35,6 +35,17 @@ import org.springframework.stereotype.Component;
 @Component
 public class LeetKobMetrics {
 
+  /** The SLO: a submission gets its final result within this time. */
+  static final Duration JUDGE_DURATION_SLO = Duration.ofSeconds(60);
+
+  /**
+   * Micrometer drops histogram buckets above 30 s by default, which pinned p95 at 30 s during the
+   * 80-submission load tests while the real value was above 480 s.
+   */
+  static final Duration JUDGE_DURATION_MAX = Duration.ofMinutes(20);
+
+  static final Duration LLM_LATENCY_MAX = Duration.ofMinutes(5);
+
   public static final String OUTCOME_SUCCESS = "success";
   public static final String OUTCOME_ERROR = "error";
   public static final String OUTCOME_TIMEOUT = "timeout";
@@ -145,6 +156,8 @@ public class LeetKobMetrics {
         .description("End-to-end submission judge duration from enqueue to final verdict")
         .tag("status", status)
         .publishPercentileHistogram(true)
+        .serviceLevelObjectives(JUDGE_DURATION_SLO)
+        .maximumExpectedValue(JUDGE_DURATION_MAX)
         .register(meterRegistry);
   }
 
@@ -160,6 +173,7 @@ public class LeetKobMetrics {
         .description("Latency of individual LLM constraint check calls")
         .tag("outcome", outcome)
         .publishPercentileHistogram(true)
+        .maximumExpectedValue(LLM_LATENCY_MAX)
         .register(meterRegistry);
   }
 

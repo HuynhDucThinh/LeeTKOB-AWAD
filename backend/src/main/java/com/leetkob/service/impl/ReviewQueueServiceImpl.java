@@ -1,8 +1,7 @@
 package com.leetkob.service.impl;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leetkob.checker.EvidenceLine;
+import com.leetkob.domain.EvidenceJson;
 import com.leetkob.domain.ReviewQueueSampler;
 import com.leetkob.dto.publish.FieldErrorItem;
 import com.leetkob.dto.review.ReviewItemResponse;
@@ -34,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,8 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ReviewQueueServiceImpl implements ReviewQueueService {
 
   private static final Set<String> VALID_DECISIONS = Set.of("pass", "violation");
-  private static final TypeReference<List<EvidenceLine>> EVIDENCE_LIST_TYPE =
-      new TypeReference<>() {};
+  private static final int MAX_NOTE_LENGTH = 2000;
 
   private final LabRepository labRepository;
   private final TaClassRepository taClassRepository;
@@ -54,7 +53,6 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
   private final LabConstraintRepository labConstraintRepository;
   private final PublicationRepository publicationRepository;
   private final ReviewQueueSampler reviewQueueSampler;
-  private final ObjectMapper objectMapper;
 
   @Override
   @Transactional
@@ -150,6 +148,13 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
           List.of(FieldErrorItem.forPointer("/decision", "must be pass or violation")));
     }
 
+    // Same row lock as publish: a decision can never slip in while marks are being published.
+    labRepository.findByIdForUpdate(labId);
+    if (publicationRepository.existsById(labId)) {
+      throw new ProblemException(ProblemKind.LAB_ALREADY_PUBLISHED);
+    }
+
+    applyDecisionEvidence(item, request);
     item.setDecision(request.decision());
     item.setDecidedBy(taUser.getEmail());
     item.setDecidedAt(OffsetDateTime.now(ZoneOffset.UTC));
@@ -159,6 +164,58 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
 
     Map<String, LabConstraint> constraintsById = loadConstraintsById(labId);
     return toResponse(labId, saved, constraintsById);
+  }
+
+  /** A violation must point at code (FAQ-09): no evidence, no deduction. */
+  private void applyDecisionEvidence(ReviewItem item, SubmitTaDecisionRequest request) {
+    String note = request.note() == null ? "" : request.note().trim();
+    if (note.length() > MAX_NOTE_LENGTH) {
+      throw new ProblemException(
+          ProblemKind.VALIDATION,
+          List.of(
+              FieldErrorItem.forPointer(
+                  "/note", "must be at most " + MAX_NOTE_LENGTH + " characters")));
+    }
+    item.setDecisionNote(note.isEmpty() ? null : note);
+
+    if (!"violation".equals(request.decision())) {
+      item.setDecisionEvidenceJson(null);
+      return;
+    }
+
+    List<Integer> requestedLines =
+        request.evidenceLines() == null ? List.of() : request.evidenceLines();
+    if (requestedLines.isEmpty()) {
+      item.setDecisionEvidenceJson(null);
+      if (EvidenceJson.confirmedEvidence(item).isEmpty()) {
+        throw invalidEvidence("must cite at least one source line for a violation");
+      }
+      return;
+    }
+
+    String sourceCode =
+        submissionRepository
+            .findById(item.getId().getSubmissionId())
+            .map(Submission::getSourceCode)
+            .orElse("");
+    String[] sourceLines = sourceCode.split("\\R", -1);
+    TreeSet<Integer> distinctLines = new TreeSet<>();
+    for (Integer line : requestedLines) {
+      if (line == null || line < 1 || line > sourceLines.length) {
+        throw invalidEvidence("must be source line numbers between 1 and " + sourceLines.length);
+      }
+      distinctLines.add(line);
+    }
+    item.setDecisionEvidenceJson(
+        EvidenceJson.write(
+            distinctLines.stream()
+                .map(line -> new EvidenceLine(line, sourceLines[line - 1].trim()))
+                .toList()));
+  }
+
+  private static ProblemException invalidEvidence(String message) {
+    return new ProblemException(
+        ProblemKind.VALIDATION, List.of(FieldErrorItem.forPointer("/evidenceLines", message)));
   }
 
   private void recalculateCountedScoreIfPrePublish(int labId, CountedSubmission counted) {
@@ -233,7 +290,7 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
     String constraintDescription = constraint != null ? constraint.getDescription() : constraintId;
     int deductionTenths = constraint != null ? constraint.getDeductionTenths() : 0;
 
-    List<EvidenceLine> evidence = parseEvidence(item.getEvidenceJson());
+    List<EvidenceLine> evidence = EvidenceJson.parse(item.getEvidenceJson());
 
     return new ReviewItemResponse(
         submissionId,
@@ -251,18 +308,9 @@ public class ReviewQueueServiceImpl implements ReviewQueueService {
         item.getDecision(),
         item.getDecidedBy(),
         item.getDecidedAt() != null ? item.getDecidedAt().toInstant().toString() : null,
+        EvidenceJson.parse(item.getDecisionEvidenceJson()),
+        item.getDecisionNote(),
         sourceCode,
         strippedCode);
-  }
-
-  private List<EvidenceLine> parseEvidence(String evidenceJson) {
-    if (evidenceJson == null || evidenceJson.isBlank()) {
-      return List.of();
-    }
-    try {
-      return objectMapper.readValue(evidenceJson, EVIDENCE_LIST_TYPE);
-    } catch (Exception e) {
-      return List.of();
-    }
   }
 }

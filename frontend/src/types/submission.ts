@@ -29,6 +29,7 @@ export interface SubmissionDetail extends SubmissionSummary {
     description: string
     deductionTenths: number
     evidence: EvidenceLine[]
+    reason: string
   }> | null
 }
 

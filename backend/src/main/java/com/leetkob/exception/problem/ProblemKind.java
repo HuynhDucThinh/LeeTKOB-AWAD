@@ -52,6 +52,16 @@ public enum ProblemKind {
       409,
       "Appeal already exists",
       "An appeal for this submission constraint already exists."),
+  APPEAL_WINDOW_CLOSED(
+      "appeal-window-closed",
+      409,
+      "Appeal window closed",
+      "Appeals are accepted only within 7 days after lab marks have been published."),
+  LAB_ALREADY_PUBLISHED(
+      "lab-already-published",
+      409,
+      "Lab already published",
+      "Review decisions are final once marks are published. Change a mark through an appeal."),
   CONFLICT("conflict", 409, "Conflict", "The request conflicts with the current resource state."),
   INTERNAL("internal", 500, "Internal error", "The request could not be completed.");
 

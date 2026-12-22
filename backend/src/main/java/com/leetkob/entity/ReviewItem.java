@@ -54,4 +54,10 @@ public class ReviewItem {
 
   @Column(name = "decided_at")
   private OffsetDateTime decidedAt;
+
+  @Column(name = "decision_evidence_json", columnDefinition = "TEXT")
+  private String decisionEvidenceJson;
+
+  @Column(name = "decision_note", columnDefinition = "TEXT")
+  private String decisionNote;
 }

@@ -20,6 +20,8 @@ export type ProblemTypeSlug =
   | 'internal'
   | 'appeal-before-publish'
   | 'appeal-already-exists'
+  | 'appeal-window-closed'
+  | 'lab-already-published'
   | 'deadline-passed'
 
 export interface ProblemDetail {

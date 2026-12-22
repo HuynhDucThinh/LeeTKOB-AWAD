@@ -211,8 +211,16 @@ async function main() {
 
   // 0. Optional version check
   let versionInfo = null;
+  let clockOffsetMs = null;
   try {
+    const probeStartMs = Date.now();
     const vRes = await fetchJson(`${BASE_URL}/v1/version`);
+    const serverDateMs = Date.parse(vRes.headers.get('date') || '');
+    if (!Number.isNaN(serverDateMs)) {
+      // The Date header has 1 s resolution, so this offset is accurate to about a second.
+      clockOffsetMs = serverDateMs - (probeStartMs + Date.now()) / 2;
+      console.log(`Server clock : ${new Date(serverDateMs).toISOString()} (this machine is off by ${(-clockOffsetMs / 1000).toFixed(0)}s)`);
+    }
     if (vRes.status === 200) {
       versionInfo = vRes.json;
       console.log(`Target Version: ${JSON.stringify(versionInfo)}`);
@@ -231,7 +239,8 @@ async function main() {
 
   const labBefore = await fetchLabDetail(taToken);
   const subsBefore = await fetchLabSubmissionsAsTa(taToken);
-  const beforeSubmissionCount = labBefore?.submissionCount ?? subsBefore?.length ?? null;
+  // labs.submissionCount only counts one submission per student, so it cannot reveal duplicates.
+  const idsBefore = subsBefore ? new Set(subsBefore.map((sub) => sub.id)) : null;
   const costBeforeUsd = labBefore?.costSpentUsd ?? null;
   const costCapUsd = labBefore?.costCapUsd ?? null;
 
@@ -408,7 +417,6 @@ async function main() {
   console.log('[4/4] Collecting post-run metrics (duplicates, LLM calls, cost)...');
   const labAfter = await fetchLabDetail(taToken);
   const subsAfter = await fetchLabSubmissionsAsTa(taToken);
-  const afterSubmissionCount = labAfter?.submissionCount ?? subsAfter?.length ?? null;
   const costAfterUsd = labAfter?.costSpentUsd ?? null;
   const runCostUsd =
     costBeforeUsd !== null && costAfterUsd !== null
@@ -418,11 +426,12 @@ async function main() {
   // Duplicate check:
   // (a) distinct submission IDs returned vs accepted count
   const uniqueReturnedIds = new Set(accepted.map((a) => a.submissionId));
-  // (b) total new rows in DB for this lab vs accepted count
+  // (b) every submission row created in this lab since the run started vs accepted count
   const newDbRows =
-    beforeSubmissionCount !== null && afterSubmissionCount !== null
-      ? afterSubmissionCount - beforeSubmissionCount
-      : null;
+    idsBefore && subsAfter ? subsAfter.filter((sub) => !idsBefore.has(sub.id)).length : null;
+  if (newDbRows === null) {
+    console.warn('Warning: submission list unavailable, duplicates checked from returned ids only.');
+  }
   const duplicatesFromDb =
     newDbRows !== null ? Math.max(0, newDbRows - accepted.length) : 0;
   const duplicateIdsReturned = Math.max(0, accepted.length - uniqueReturnedIds.size);
@@ -496,6 +505,11 @@ async function main() {
   const summary = {
     runId,
     startedAt: runStartedIso,
+    startedAtServerClock:
+      clockOffsetMs !== null
+        ? new Date(Date.parse(runStartedIso) + clockOffsetMs).toISOString()
+        : null,
+    newSubmissionRows: newDbRows,
     finishedAt: new Date().toISOString(),
     baseUrl: BASE_URL,
     labId: LAB_ID,
@@ -533,7 +547,8 @@ async function main() {
   console.log(`Reached final result      : ${finalCount}/${accepted.length} ${JSON.stringify(statusBreakdown)}`);
   console.log(`Failed submissions        : ${failed.length} ${JSON.stringify(failureStatusCounts)}`);
   console.log(`429 retries / 5xx count   : ${total429Retries} retries / ${total5xxResponses} 5xx`);
-  console.log(`Created twice (duplicates): ${duplicatesCount}`);
+  console.log(`Created twice (duplicates): ${duplicatesCount} (new rows in lab: ${newDbRows ?? 'N/A'})`);
+  console.log(`Started (server clock)    : ${summary.startedAtServerClock ?? 'N/A'}`);
   console.log(`Latency (client) p50/p95  : p50=${formatSeconds(p50ClientMs)} | p95=${formatSeconds(p95ClientMs)}`);
   console.log(`Latency (server) p50/p95  : p50=${formatSeconds(p50ServerMs)} | p95=${formatSeconds(p95ServerMs)}`);
   console.log(`Queue drain time          : ${formatSeconds(queueDrainMs)}`);
