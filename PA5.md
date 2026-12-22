@@ -124,4 +124,4 @@ Cấu hình chi tiết tại [`deploy/observability/slo-alert-rules.yaml`](deplo
 ## 7. Incident Post-mortem & Video Walkthrough
 
 - **Incident Post-mortem (đủ 7 mục kèm bằng chứng thật):** [`docs/postmortem/2026-12-16-worker-queue-saturation-and-llm-tpm-throttling.md`](docs/postmortem/2026-12-16-worker-queue-saturation-and-llm-tpm-throttling.md)
-- **Video Walkthrough Tiêu chí 2 (`≤ 10 phút`, quay trên bản `pa5` công khai):** *(Đang chờ gắn tag `pa5` và hoàn tất đợt chạy cuối ở Đợt 4 để quay và điền link unlisted tại đây)*
+- **Video Walkthrough Tiêu chí 2 (`07:20 ≤ 10 phút`, quay trực tiếp 6 bước trên `https://leetkob.duckdns.org`):** <https://drive.google.com/file/d/1FWehdJNi1lsp_XDU3yZTPtH46jPpVsTB/view?usp=sharing> *(Lab `#101`, Student 1 `#273` `10.0/10.0`, Student 2 `#274` `6.0 → 8.0` sau Reject có lý do và Reopen & Accept, cập nhật trạng thái chấm SSE không cần reload, hiển thị footer `Build: 55527ac (pa5)`)*
