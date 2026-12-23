@@ -1,5 +1,5 @@
 import { API_ENDPOINTS } from '@/config/constants'
-import type { ReviewItem, ReviewQueuePageResponse, TaDecision } from '@/types/review'
+import type { ReviewItem, ReviewQueuePageResponse, SubmitTaDecisionPayload } from '@/types/review'
 import { apiClient } from './api'
 
 export const reviewService = {
@@ -14,11 +14,11 @@ export const reviewService = {
     labId: number,
     submissionId: number,
     constraintId: string,
-    decision: TaDecision,
+    payload: SubmitTaDecisionPayload,
   ): Promise<ReviewItem> {
     const response = await apiClient.put<ReviewItem>(
       API_ENDPOINTS.labs.reviewDecision(labId, submissionId, constraintId),
-      { decision },
+      payload,
     )
     return response.data
   },

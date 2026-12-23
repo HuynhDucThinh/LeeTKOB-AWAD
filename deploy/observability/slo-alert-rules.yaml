@@ -96,7 +96,7 @@ groups:
         execErrState: Alerting
         annotations:
           summary: "LeeTKOB early warning: judge queue backlog exceeded 20 jobs for 30s"
-          description: "Added as a detection follow-up from the 2026-12-16 baseline load-test post-mortem. Detects worker/LLM saturation ~90s earlier than the 60s SLO latency alert (queued={{ $values.A }}). Inspect leetkob_worker_active_jobs and Groq TPM throttling logs."
+          description: "Added as a detection follow-up from the 2026-12-16 baseline load-test post-mortem. Intended to warn about worker/LLM saturation before the 60s SLO latency alert fires (queued={{ $values.A }}). Inspect leetkob_worker_active_jobs and Groq TPM throttling logs."
         labels:
           severity: warning
           service: leetkob-worker

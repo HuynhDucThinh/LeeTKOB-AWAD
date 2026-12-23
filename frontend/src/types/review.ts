@@ -33,12 +33,16 @@ export interface ReviewItem {
   decision: TaDecision | null
   decidedBy: string | null
   decidedAt: string | null
+  decisionEvidence: EvidenceLine[]
+  decisionNote: string | null
   sourceCode: string
   strippedCode: string
 }
 
 export interface SubmitTaDecisionPayload {
   decision: TaDecision
+  evidenceLines?: number[]
+  note?: string
 }
 
 export interface ReviewQueuePageResponse {

@@ -48,6 +48,9 @@ export function TaReviewQueuePage() {
   const [problem, setProblem] = useState<ProblemDetail | null>(null)
   const [receipt, setReceipt] = useState<PublicationReceipt | null>(null)
   const [lab, setLab] = useState<LabDetail | null>(null)
+  const [evidenceLines, setEvidenceLines] = useState<number[]>([])
+  const [note, setNote] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const user = useAuthStore((state) => state.user)
   const navigate = useNavigate()
 
@@ -60,6 +63,16 @@ export function TaReviewQueuePage() {
     }).catch(() => undefined)
   }, [id, user])
   const selected = items.find((item) => keyOf(item) === selectedKey) ?? items[0]
+  const activeKey = selected ? keyOf(selected) : ''
+  useEffect(() => {
+    if (!selected) return
+    const initial = selected.decisionEvidence.length ? selected.decisionEvidence : selected.verdict === 'violation' ? selected.evidence : []
+    setEvidenceLines(initial.map((item) => item.line))
+    setNote(selected.decisionNote ?? '')
+  }, [activeKey])
+  const sourceLines = useMemo(() => (selected?.sourceCode ?? '').split('\n'), [selected?.sourceCode])
+  const chosenEvidence = evidenceLines.map((line) => ({ line, text: (sourceLines[line - 1] ?? '').trim() }))
+  const toggleLine = (line: number) => setEvidenceLines((current) => current.includes(line) ? current.filter((item) => item !== line) : [...current, line].sort((a, b) => a - b))
   const visible = useMemo(() => items.filter((item) => filter === 'all' || (filter === 'unreviewed' ? item.decision === null : item.verdict === filter)), [items, filter])
   const reviewed = items.filter((item) => item.decision !== null).length
   const violations = items.filter((item) => item.verdict === 'violation').length
@@ -67,11 +80,23 @@ export function TaReviewQueuePage() {
   const pending = items.length - reviewed
 
   const decide = async (decision: TaDecision) => {
-    if (!selected) return
-    const updated = await reviewService.decide(id, selected.submissionId, selected.constraintId, decision)
-    setItems((current) => current.map((item) => keyOf(item) === keyOf(updated) ? updated : item))
-    const next = items.find((item) => item.decision === null && keyOf(item) !== keyOf(selected))
-    if (next) setSelectedKey(keyOf(next))
+    if (!selected || submitting) return
+    setProblem(null)
+    setSubmitting(true)
+    try {
+      const updated = await reviewService.decide(id, selected.submissionId, selected.constraintId, {
+        decision,
+        evidenceLines: decision === 'violation' ? evidenceLines : [],
+        note: note.trim(),
+      })
+      setItems((current) => current.map((item) => keyOf(item) === keyOf(updated) ? updated : item))
+      const next = items.find((item) => item.decision === null && keyOf(item) !== keyOf(selected))
+      if (next) setSelectedKey(keyOf(next))
+    } catch (error) {
+      setProblem(getProblemError(error))
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const publish = async () => {
@@ -93,7 +118,7 @@ export function TaReviewQueuePage() {
         <div className="flex-1"><div className="mb-2 flex items-center gap-2"><button onClick={() => navigate(`/ta/labs/${id}`)} className="text-xs text-lime-300 hover:text-white">← {lab?.title ?? `Lab #${id}`}</button>{lab?.isPublished && <StatusBadge value="published" label="Published" />}</div><h1 className="text-xl font-semibold">Review Queue & Publish Gate</h1><p className="mt-1 text-xs text-slate-400">Human verification is required before marks become visible (Syllabus Rule).</p></div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-2xl bg-white/10 px-5 py-3 backdrop-blur"><span className="text-[10px] uppercase tracking-widest text-lime-200">Progress</span><strong className="ml-3 text-xl">{reviewed}/{items.length}</strong></div>
-          <button onClick={() => setPublishOpen(true)} className={cn('inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold shadow-lg', pending === 0 ? 'bg-lime-400 text-black' : 'bg-white/10 text-white ring-1 ring-white/20')}><LockKeyhole className="size-4" /> {lab?.isPublished ? 'Republish Marks' : 'Publish Marks'}</button>
+          <button disabled={lab?.isPublished} onClick={() => setPublishOpen(true)} className={cn('inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold shadow-lg', pending === 0 ? 'bg-lime-400 text-black' : 'bg-white/10 text-white ring-1 ring-white/20')}><LockKeyhole className="size-4" /> {lab?.isPublished ? 'Marks Published' : 'Publish Marks'}</button>
         </div>
       </div>
       {problem && <div className="mb-5"><ProblemBanner problem={problem} /></div>}
@@ -121,20 +146,20 @@ export function TaReviewQueuePage() {
             {selected.sampledPass && <div className="mt-5 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-medium text-emerald-800"><Sparkles className="size-4" /> Random 10% Pass Audit Sample · Server-selected</div>}
           </div>
           <div className="grid gap-5 lg:grid-cols-[230px_1fr]">
-            <div className="surface-card h-fit"><p className="eyebrow">Evidence lines</p><div className="mt-4 space-y-2">{selected.evidence.length ? selected.evidence.map((evidence) => <a key={evidence.line} href={`#line-${evidence.line}`} className="block rounded-xl border border-slate-100 bg-slate-50 p-3 font-mono text-[10px] text-slate-600 hover:border-lime-200"><span className="mb-1 block text-lime-600">Line {evidence.line} <ExternalLink className="inline size-2.5" /></span>{evidence.text}</a>) : <p className="text-xs text-slate-400">No trustworthy evidence returned.</p>}</div></div>
-            <CppCodeViewer sourceCode={selected.sourceCode} strippedCode={selected.strippedCode} evidence={selected.evidence} />
+            <div className="surface-card h-fit"><p className="eyebrow">Evidence lines</p><div className="mt-4 space-y-2">{selected.evidence.length ? selected.evidence.map((evidence) => <a key={evidence.line} href={`#line-${evidence.line}`} className="block rounded-xl border border-slate-100 bg-slate-50 p-3 font-mono text-[10px] text-slate-600 hover:border-lime-200"><span className="mb-1 block text-lime-600">Line {evidence.line} <ExternalLink className="inline size-2.5" /></span>{evidence.text}</a>) : <p className="text-xs text-slate-400">No trustworthy evidence returned.</p>}</div><p className="mt-4 text-[11px] leading-4 text-slate-500">Lines shown to the student: <strong>{evidenceLines.length ? evidenceLines.join(', ') : 'none'}</strong>. Click a line number to add or remove it.</p></div>
+            <CppCodeViewer sourceCode={selected.sourceCode} strippedCode={selected.strippedCode} evidence={chosenEvidence} onToggleLine={lab?.isPublished ? undefined : toggleLine} />
           </div>
           <div className="sticky bottom-4 flex flex-col gap-3 rounded-2xl border border-white bg-white/90 p-4 shadow-2xl shadow-lime-950/10 backdrop-blur md:flex-row md:items-center">
-            <div className="flex-1"><strong className="block text-sm text-slate-900">TA Decision</strong><span className="text-[11px] text-slate-400">Your decision controls the final deduction.</span></div>
-            <button onClick={() => void decide('pass')} className="secondary-button justify-center text-emerald-700"><Check className="size-4" /> Mark as Pass</button>
-            <button onClick={() => void decide('violation')} className="danger-button justify-center"><ShieldAlert className="size-4" /> Confirm Violation · {formatDeduction(selected.deductionTenths)}</button>
+            <div className="flex-1"><strong className="block text-sm text-slate-900">TA Decision</strong><span className="text-[11px] text-slate-400">{lab?.isPublished ? 'Marks are published. Change a mark through an appeal.' : evidenceLines.length ? 'Your decision controls the final deduction.' : 'Select at least one code line before confirming a violation.'}</span>{!lab?.isPublished && <input value={note} maxLength={2000} onChange={(event) => setNote(event.target.value)} className="input mt-2" aria-label="Reason shown to the student" placeholder="Reason shown to the student (optional)" />}</div>
+            <button disabled={submitting || lab?.isPublished} onClick={() => void decide('pass')} className="secondary-button justify-center text-emerald-700"><Check className="size-4" /> Mark as Pass</button>
+            <button disabled={submitting || lab?.isPublished || evidenceLines.length === 0} onClick={() => void decide('violation')} className="danger-button justify-center"><ShieldAlert className="size-4" /> Confirm Violation · {formatDeduction(selected.deductionTenths)}</button>
           </div>
         </section>}
       </div>
-      {publishOpen && <Modal title={lab?.isPublished ? 'Republish marks?' : 'Publish marks?'} onClose={() => setPublishOpen(false)}>
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><strong className="block">{lab?.isPublished ? 'Student marks will be recalculated.' : 'This action is irreversible.'}</strong><span className="mt-1 block text-xs">{lab?.isPublished ? 'The latest TA decisions will replace currently published deductions.' : 'Published marks and deductions immediately become visible to students.'}</span></div>
+      {publishOpen && <Modal title="Publish marks?" onClose={() => setPublishOpen(false)}>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><strong className="block">This action is irreversible.</strong><span className="mt-1 block text-xs">Published marks and deductions immediately become visible to students.</span></div>
         <div className="my-5 space-y-3 text-sm">{[['Deadline reached', true], ['Judging complete', true], ['All reviews completed', pending === 0]].map(([label, ready]) => <div key={String(label)} className="flex items-center justify-between"><span>{label}</span><StatusBadge value={ready ? 'pass' : 'pending'} label={ready ? 'Ready' : `${pending} pending`} /></div>)}</div>
-        <button onClick={() => void publish()} className="primary-button w-full justify-center"><Send className="size-4" /> {lab?.isPublished ? 'Confirm Republish' : 'Confirm Publish'} <ArrowRight className="size-4" /></button>
+        <button onClick={() => void publish()} className="primary-button w-full justify-center"><Send className="size-4" /> Confirm Publish <ArrowRight className="size-4" /></button>
       </Modal>}
     </div>
   )

@@ -1,5 +1,6 @@
 package com.leetkob.service.impl;
 
+import com.leetkob.domain.EvidenceJson;
 import com.leetkob.dto.submission.JudgeStatusSseEvent;
 import com.leetkob.dto.submission.PublishedDeductionItem;
 import com.leetkob.dto.submission.SubmissionDetail;
@@ -278,6 +279,8 @@ public class SubmissionServiceImpl implements SubmissionService {
                     .verdict(r.getDecision())
                     .deductionTenths(c.getDeductionTenths())
                     .description(c.getDescription())
+                    .evidence(EvidenceJson.confirmedEvidence(r))
+                    .reason(deductionReason(r))
                     .build());
           }
         }
@@ -313,6 +316,19 @@ public class SubmissionServiceImpl implements SubmissionService {
         .strippedCode(sub.getStrippedCode())
         .publishedDeductions(deductions)
         .build();
+  }
+
+  /**
+   * The TA's own note when there is one; never reveals an overturned or unsure verdict (FAQ-08).
+   */
+  private static String deductionReason(ReviewItem item) {
+    if (item.getDecisionNote() != null && !item.getDecisionNote().isBlank()) {
+      return item.getDecisionNote();
+    }
+    if ("hard_rule".equals(item.getSource()) && "violation".equals(item.getVerdict())) {
+      return "The cited code uses a construct this constraint forbids. Confirmed by the TA.";
+    }
+    return "The TA reviewed the cited code and confirmed that it violates this constraint.";
   }
 
   @Override

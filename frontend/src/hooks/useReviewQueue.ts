@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getProblemDetail } from '@/lib/apiError'
 import { reviewService } from '@/services/reviewService'
 import type { ProblemDetail } from '@/types/problem'
-import type { ReviewItem, TaDecision } from '@/types/review'
+import type { ReviewItem, SubmitTaDecisionPayload } from '@/types/review'
 
 export function useReviewQueue(labId: number) {
   const [items, setItems] = useState<ReviewItem[]>([])
@@ -24,8 +24,8 @@ export function useReviewQueue(labId: number) {
   }, [labId])
 
   const submitDecision = useCallback(
-    async (submissionId: number, constraintId: string, decision: TaDecision) => {
-      const updated = await reviewService.decide(labId, submissionId, constraintId, decision)
+    async (submissionId: number, constraintId: string, payload: SubmitTaDecisionPayload) => {
+      const updated = await reviewService.decide(labId, submissionId, constraintId, payload)
       setItems((prev) =>
         prev.map((item) =>
           item.submissionId === submissionId && item.constraintId === constraintId ? updated : item,

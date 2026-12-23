@@ -19,5 +19,7 @@ public record ReviewItemResponse(
     String decision,
     String decidedBy,
     String decidedAt,
+    List<EvidenceLine> decisionEvidence,
+    String decisionNote,
     String sourceCode,
     String strippedCode) {}

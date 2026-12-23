@@ -1,5 +1,7 @@
 package com.leetkob.dto.appeal;
 
+import java.util.List;
+
 public record AppealResponse(
     long id,
     int labId,
@@ -13,4 +15,5 @@ public record AppealResponse(
     String decisionReason,
     String decidedBy,
     String decidedAt,
-    String createdAt) {}
+    String createdAt,
+    List<AppealDecisionItem> history) {}

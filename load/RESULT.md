@@ -119,9 +119,19 @@ LOAD TEST RESULT: PASSED (80/80 finalized within limits, 0 duplicates, 0 5xx).
 
 ---
 
+## Intermediate Run (`2026-12-17`) — Post-PR #46 Verification Note
+
+- After merging PR #46 (`fe025fb`, containing `157f07a`), an intermediate 80-submission load test was executed on **`2026-12-17`** (`~16:35–16:44 ICT` / `09:35–09:44Z`) against `Lab 99`.
+- That run triggered `LeeTKOB Judge Latency SLO Breach (>60s)` on Grafana Cloud (`2026-12-17 16:36:20 ICT Pending → 16:37:20 ICT Alerting/Firing → 16:44:20 ICT Normal`, visible in [`alert-history-firing-2026-12-17-and-16.png`](screenshots/alert-history-firing-2026-12-17-and-16.png)) and accounted for the `~$0.0164` cumulative LLM spend jump between Run 1 (`after = $0.016602`) and Run 2 (`before = $0.033005`). Because its full console transcript was not archived, Run 2 (`2026-12-20`) and Run 3 (`2026-12-22`) below serve as the fully logged post-optimization verification runs.
+
+---
+
 ## Run 2 — Post-Optimization Verification (Multi-Threaded `SKIP LOCKED` Worker Pool)
 
-- **Date & Time (UTC):** `2026-12-20T12:47:47.390Z` → `2026-12-20T12:56:44.172Z` (`19:47:47` – `19:56:44 ICT`)
+- **Date & Time (Local Runner Clock):** `2026-12-20T12:47:47.390Z` → `2026-12-20T12:56:44.172Z` (`19:47:47` – `19:56:44 ICT`)
+  > **Clock & Metric Notes (Observed & Fixed in Run 3 / `ded357b`):**
+  > 1. **~7-minute local clock offset:** The client machine running Docker during Run 2 was ahead of the VPS/Grafana server clock by **~7 minutes** (VPS/Loki recorded the burst starting at `2026-12-20T12:40:40Z` / `19:40:40 ICT`, and Grafana Cloud fired the SLO alert at `19:43:20 ICT` and cleared it at `19:50:20 ICT`). In `ded357b`, `load/load-test.mjs` was updated to log the server `Date` header offset explicitly.
+  > 2. **30s Micrometer histogram cap:** Prior to `ded357b`, Micrometer's default timer distribution truncated `leetkob_judge_duration_seconds` buckets at `30s`, causing the Run 2 Grafana panel `Judge Duration p50 / p95` to plateau artificially at `30s`. This was fixed in `ded357b` (`LeetKobMetrics.java`) and verified in Run 3 below (the panel now rises well above `30s`).
 - **Run ID:** `54704e7c`
 - **Target URL:** `https://leetkob.duckdns.org`
 - **Target Commit / Tag:** [`9a89a03`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/9a89a03) (`pa5`, deployed `2026-12-19T08:27:07.000Z`) — includes worker concurrency & transaction optimization commit [`157f07a`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/157f07a) (merged in PR #46 [`fe025fb`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/fe025fb)) and active-worker observability metric commit [`45715f9`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/45715f9) (merged in PR #47 [`9a89a03`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/9a89a03)).
@@ -249,7 +259,7 @@ LOAD TEST RESULT: PASSED (80/80 finalized within limits, 0 duplicates, 0 5xx).
 
 ### Grafana Cloud Dashboard Screenshots (Captured Live During & After Run 2)
 
-#### 1. Live Mid-Run Snapshot (Queue Actively Draining, `HTTP Errors = 0`, `Judge Duration p50/p95 = 30s <= 60s SLO`)
+#### 1. Live Mid-Run Snapshot (Queue Actively Draining, `HTTP Errors = 0`, `Judge Duration p50/p95` shown at `30s` because of the histogram cap described above, not the real latency)
 ![Grafana Dashboard Mid-Run Snapshot](screenshots/run2-dashboard-midrun.png)
 
 #### 2. Post-Run Full Curve — HTTP Request Rate, HTTP Errors (`0 req/s`), Judge Duration vs 60s SLO
@@ -263,3 +273,146 @@ LOAD TEST RESULT: PASSED (80/80 finalized within limits, 0 duplicates, 0 5xx).
 
 #### 5. Post-Run Full Curve — LLM Spend vs Configured Cost Cap (`$5.00` Lab Cap / Cumulative Cap)
 ![Grafana Dashboard Post-Run Spend Panel](screenshots/run2-dashboard-spend.png)
+
+---
+
+## Run 3 — Final Verification on `ded357b` (Server-Clock Sync, True DB Duplicate Check & Uncapped `p95 > 30s` Histogram)
+
+- **Date & Time (Server Clock, `0s` drift):** `2026-12-22T15:58:48.577Z` → `2026-12-22T16:07:31.120Z` (`22:58:48` – `23:07:31 ICT`)
+- **Run ID:** `53e1f7a0`
+- **Target URL:** `https://leetkob.duckdns.org`
+- **Target Commit / Tag:** [`ded357b`](https://github.com/HuynhDucThinh/LeeTKOB-AWAD/commit/ded357b) (`pa5`, deployed `2026-12-22T15:36:05.000Z`) — includes `157f07a` (4-thread `SKIP LOCKED` worker pool + LLM outside DB transaction), `45715f9` (early queue-saturation detection), and `ded357b` (uncapped `leetkob_judge_duration_seconds` SLO histogram buckets up to `20 min` / `1200s`, true DB row-delta duplicate check & server clock check in `load/load-test.mjs`).
+- **Lab & Accounts:** `Lab 99` (`1` Hard Rule `C1`, `1` Semantic Rule `C2`, `cost_cap_usd = 5.00`), `80` distinct student accounts (`load-stu-01@leetkob.edu` .. `load-stu-80@leetkob.edu`), full C++ Docker Sandbox (`M1–M9`) enabled, `LEETKOB_WORKER_CONCURRENCY=4`.
+- **Exact Command Executed (no mounts, network-only container):**
+  ```sh
+  docker build -t leetkob-load ./load
+  docker run --rm \
+    -e BASE_URL="https://leetkob.duckdns.org" \
+    -e LAB_ID="99" \
+    -e STUDENT_PASSWORD="LoadTest@123" \
+    -e TA_EMAIL="load-ta@leetkob.edu" \
+    -e TA_PASSWORD="LoadTa@123" \
+    leetkob-load
+  ```
+
+### Script Output (Run 3)
+
+```text
+============================================================
+LeeTKOB PA#5 — 80-Submission Concurrent Load Test
+============================================================
+Run ID       : 53e1f7a0
+Started At   : 2026-12-22T15:58:48.404Z
+Base URL     : https://leetkob.duckdns.org
+Lab ID       : 99
+Students     : 80 (load-stu-01..80@leetkob.edu)
+Timeout      : 900s
+
+Server clock : 2026-12-22T15:58:49.000Z (this machine is off by -0s)
+Target Version: {"commit":"ded357b","tag":"pa5","deployedAt":"2026-12-22T15:36:05.000Z"}
+[1/4] Authenticating TA (load-ta@leetkob.edu) and 80 student accounts...
+Authenticated 80/80 distinct student accounts.
+[2/4] Firing 80 concurrent submissions (target <= 10s)...
+Burst complete in 3.58s (3583ms) — accepted=80/80, failed=0, 429_retries=0, 5xx=0.
+[3/4] Waiting for 80 submissions to reach final judge result...
+  [3.9s] Finalized: 0/80
+  [16.0s] Finalized: 7/80
+  [26.8s] Finalized: 7/80
+  [37.6s] Finalized: 7/80
+  [48.5s] Finalized: 7/80
+  [59.4s] Finalized: 9/80
+  [71.3s] Finalized: 17/80
+  [82.1s] Finalized: 18/80
+  [92.9s] Finalized: 20/80
+  [103.7s] Finalized: 21/80
+  [114.4s] Finalized: 23/80
+  [125.5s] Finalized: 24/80
+  [137.3s] Finalized: 26/80
+  [148.1s] Finalized: 27/80
+  [158.8s] Finalized: 29/80
+  [169.6s] Finalized: 30/80
+  [180.3s] Finalized: 32/80
+  [191.1s] Finalized: 34/80
+  [201.8s] Finalized: 35/80
+  [212.6s] Finalized: 37/80
+  [223.4s] Finalized: 38/80
+  [234.1s] Finalized: 40/80
+  [244.9s] Finalized: 41/80
+  [255.7s] Finalized: 43/80
+  [266.4s] Finalized: 44/80
+  [277.2s] Finalized: 46/80
+  [287.9s] Finalized: 47/80
+  [298.6s] Finalized: 49/80
+  [309.5s] Finalized: 50/80
+  [320.2s] Finalized: 52/80
+  [330.9s] Finalized: 53/80
+  [341.7s] Finalized: 55/80
+  [352.5s] Finalized: 57/80
+  [363.3s] Finalized: 58/80
+  [374.0s] Finalized: 59/80
+  [384.7s] Finalized: 61/80
+  [395.4s] Finalized: 63/80
+  [406.1s] Finalized: 65/80
+  [416.9s] Finalized: 67/80
+  [427.9s] Finalized: 68/80
+  [438.6s] Finalized: 69/80
+  [449.3s] Finalized: 71/80
+  [460.1s] Finalized: 73/80
+  [470.8s] Finalized: 74/80
+  [481.6s] Finalized: 76/80
+  [492.4s] Finalized: 77/80
+  [503.1s] Finalized: 79/80
+[4/4] Collecting post-run metrics (duplicates, LLM calls, cost)...
+
+==================== LOAD TEST SUMMARY ====================
+Submissions sent          : 80 in 3.58s (3583ms)
+Submissions accepted      : 80/80
+Reached final result      : 80/80 {"AC":80}
+Failed submissions        : 0 {}
+429 retries / 5xx count   : 0 retries / 0 5xx
+Created twice (duplicates): 0 (new rows in lab: 80)
+Started (server clock)    : 2026-12-22T15:58:48.577Z
+Latency (client) p50/p95  : p50=233.94s (233945ms) | p95=481.45s (481448ms)
+Latency (server) p50/p95  : p50=230.19s (230195ms) | p95=477.10s (477098ms)
+Queue drain time          : 509.36s (509360ms)
+Reached model             : 80 (cost-cap skipped: 0, model-off skipped: 0)
+Model calls cost (USD)    : delta=$0.016450 (before=$0.049448, after=$0.065898, cap=$5)
+===========================================================
+
+LOAD TEST RESULT: PASSED (80/80 finalized within limits, 0 duplicates, 0 5xx).
+```
+
+### Summary Comparison Across All Logged Runs
+
+| Metric | Run 1 (`0a6e149` — 1 Worker) | Run 2 (`9a89a03` — 4 Workers `157f07a`) | Run 3 (`ded357b` — 4 Workers + Fixed `p95` & Dup Check) |
+| :--- | :---: | :---: | :---: |
+| Date (ICT / UTC+7) | `2026-12-16 22:18` | `2026-12-20 19:40` *(server)* | **`2026-12-22 22:58` (`0s` drift)** |
+| Burst send duration (`<= 10s`) | `1.90s` (`80/80`) | `2.75s` (`80/80`) | **`3.58s` (`80/80`)** |
+| Finalized (`<= 15m`) | `80/80` (`AC: 80`) | `80/80` (`AC: 80`) | **`80/80` (`AC: 80`)** |
+| Failed / `429` / `5xx` / Duplicates | `0 / 0 / 0 / 0` | `0 / 0 / 0 / 0` | **`0 / 0 / 0 / 0` (`new rows: 80`)** |
+| Client latency `p50` / `p95` | `258.26s` / `548.01s` | `235.00s` / `487.62s` | **`233.94s` / `481.45s` (-12.1% p95)** |
+| Server latency `p50` / `p95` | `256.93s` / `545.15s` | `231.06s` / `484.10s` | **`230.19s` / `477.10s` (-12.5% p95)** |
+| Queue drain time | `579.23s` (`9m 39s`) | `515.16s` (`8m 35s`) | **`509.36s` (`8m 29s`, `-69.87s` vs Run 1)** |
+| Grafana `Judge Duration p95` | Capped at `30s` *(bug)* | Capped at `30s` *(bug)* | **Peaks at `≈ 8.7 mins`, no longer capped** *(see note)* |
+| Grafana SLO Alert `Firing` (ICT) | `22:21:20` | `19:43:20` | **`23:01:20`** |
+| Model calls / Cost-cap `unsure` | `80` / `0` | `80` / `0` | **`80` / `0`** |
+| Model cost (`delta USD`) | `$0.016400` | `$0.016443` | **`$0.016450` (`0.33%` of `$5.00` cap)** |
+
+> **Two different p95 values in Run 3:** the measured p95 over all 80 submissions is **`477.10s` (server)** / **`481.45s` (client)**. The Grafana panel peaks at **`≈ 8.7 mins`** because `histogram_quantile` interpolates inside histogram buckets and uses only the last 5 minutes of finished jobs, which were the slowest ones. Use the measured values when comparing runs.
+
+### Grafana Cloud Screenshots (Run 3 — `ded357b`, Uncapped `p95 > 30s` & Alert History)
+
+#### 1. Mid-Run Dashboard — Queue Full & Draining (`~71 → 56` jobs, `p95 = 1.70 mins > 60s SLO`, `HTTP Errors = 0`)
+![Run 3 Mid-Run Dashboard Queue Full](screenshots/run3-dashboard-midrun-queue-full.png)
+
+#### 2. Post-Drain Dashboard (Upper 5 Panels) — Linear Queue Drain to `0` & Uncapped `Judge Duration p95 ≈ 8.7 mins`
+![Run 3 Post-Drain Upper Panels p95 > 30s](screenshots/run3-dashboard-postdrain-upper-p95.png)
+
+#### 3. Post-Drain Dashboard (Lower 4 Panels) — LLM Calls (`0` Error / `0` Timeout), Latency, Unsure Share (`5.08%`), Spend vs Cap
+![Run 3 Post-Drain Lower Panels LLM](screenshots/run3-dashboard-postdrain-lower-llm.png)
+
+#### 4. SLO Alert State History (`2026-12-22 23:01:20` & `2026-12-20 19:43:20` ICT Firing)
+![Grafana SLO Alert Firing History 2026-12-22 and 2026-12-20](screenshots/alert-history-firing-2026-12-22-and-20.png)
+
+#### 5. SLO Alert State History (`2026-12-17 16:37:20` & `2026-12-16 22:21:20` ICT Firing)
+![Grafana SLO Alert Firing History 2026-12-17 and 2026-12-16](screenshots/alert-history-firing-2026-12-17-and-16.png)

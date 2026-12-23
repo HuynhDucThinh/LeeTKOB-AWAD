@@ -1,20 +1,28 @@
 package com.leetkob.service.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leetkob.dto.appeal.AppealDecisionItem;
 import com.leetkob.dto.appeal.AppealResponse;
 import com.leetkob.dto.appeal.CreateAppealRequest;
 import com.leetkob.dto.appeal.DecideAppealRequest;
 import com.leetkob.dto.publish.FieldErrorItem;
+import com.leetkob.dto.publish.PublicationReceipt;
 import com.leetkob.entity.Appeal;
+import com.leetkob.entity.AppealDecision;
 import com.leetkob.entity.Lab;
 import com.leetkob.entity.LabConstraint;
+import com.leetkob.entity.Publication;
 import com.leetkob.entity.PublishedMark;
 import com.leetkob.entity.ReviewItem;
 import com.leetkob.entity.Submission;
+import com.leetkob.entity.User;
 import com.leetkob.entity.id.LabConstraintId;
 import com.leetkob.entity.id.PublishedMarkId;
 import com.leetkob.entity.id.ReviewItemId;
 import com.leetkob.exception.problem.ProblemException;
 import com.leetkob.exception.problem.ProblemKind;
+import com.leetkob.repository.AppealDecisionRepository;
 import com.leetkob.repository.AppealRepository;
 import com.leetkob.repository.ClassMemberRepository;
 import com.leetkob.repository.LabConstraintRepository;
@@ -27,12 +35,13 @@ import com.leetkob.repository.TaClassRepository;
 import com.leetkob.repository.UserRepository;
 import com.leetkob.security.CustomUserDetails;
 import com.leetkob.service.AppealService;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -44,7 +53,11 @@ public class AppealServiceImpl implements AppealService {
 
   private static final Set<String> VALID_DECISION_STATUSES = Set.of("accepted", "rejected");
 
+  /** Appeals are open for 7 days after publication (FAQ-13). */
+  private static final Duration APPEAL_WINDOW = Duration.ofDays(7);
+
   private final AppealRepository appealRepository;
+  private final AppealDecisionRepository appealDecisionRepository;
   private final LabRepository labRepository;
   private final SubmissionRepository submissionRepository;
   private final LabConstraintRepository labConstraintRepository;
@@ -54,6 +67,7 @@ public class AppealServiceImpl implements AppealService {
   private final TaClassRepository taClassRepository;
   private final ClassMemberRepository classMemberRepository;
   private final UserRepository userRepository;
+  private final ObjectMapper objectMapper;
 
   @Override
   @Transactional(readOnly = true)
@@ -96,9 +110,10 @@ public class AppealServiceImpl implements AppealService {
     }
 
     int labId = submission.getLab().getId();
-    if (!publicationRepository.existsById(labId)) {
-      throw new ProblemException(ProblemKind.APPEAL_BEFORE_PUBLISH);
-    }
+    Publication publication =
+        publicationRepository
+            .findById(labId)
+            .orElseThrow(() -> new ProblemException(ProblemKind.APPEAL_BEFORE_PUBLISH));
 
     if (request == null) {
       throw new ProblemException(
@@ -120,6 +135,27 @@ public class AppealServiceImpl implements AppealService {
 
     if (appealRepository.existsBySubmissionIdAndConstraintId(submissionId, constraintId)) {
       throw new ProblemException(ProblemKind.APPEAL_ALREADY_EXISTS);
+    }
+
+    if (Instant.now().isAfter(publishedAt(publication).plus(APPEAL_WINDOW))) {
+      throw new ProblemException(ProblemKind.APPEAL_WINDOW_CLOSED);
+    }
+
+    boolean isPublishedDeduction =
+        reviewItemRepository
+            .findById(
+                ReviewItemId.builder()
+                    .submissionId(submissionId)
+                    .constraintId(constraintId)
+                    .build())
+            .filter(item -> "violation".equals(item.getDecision()))
+            .isPresent();
+    if (!isPublishedDeduction) {
+      throw new ProblemException(
+          ProblemKind.VALIDATION,
+          List.of(
+              FieldErrorItem.forPointer(
+                  "/constraintId", "must be a deduction applied to this submission")));
     }
 
     Appeal saved =
@@ -167,48 +203,98 @@ public class AppealServiceImpl implements AppealService {
       throw new ProblemException(ProblemKind.VALIDATION, errors);
     }
 
-    boolean wasAlreadyAccepted = "accepted".equals(appeal.getStatus());
+    boolean isRepeat =
+        status.equals(appeal.getStatus()) && decisionReason.equals(appeal.getDecisionReason());
+    if (isRepeat) {
+      return toResponse(appeal);
+    }
+
+    int labId = appeal.getLab().getId();
+    int submissionId = appeal.getSubmission().getId();
+    PublishedMark mark =
+        publishedMarkRepository
+            .findByIdForUpdate(
+                PublishedMarkId.builder().labId(labId).submissionId(submissionId).build())
+            .orElseThrow(() -> new ProblemException(ProblemKind.CONFLICT));
+
+    User decidedBy = userRepository.getReferenceById(taUser.getId());
     OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    int scoreBefore = mark.getScoreTenths();
+
+    updateDeduction(appeal, status, taUser.getEmail(), now);
+    int scoreAfter = calculateMark(labId, appeal.getSubmission());
+    mark.setScoreTenths(scoreAfter);
+    publishedMarkRepository.saveAndFlush(mark);
 
     appeal.setStatus(status);
     appeal.setDecisionReason(decisionReason);
-    appeal.setDecidedBy(userRepository.getReferenceById(taUser.getId()));
+    appeal.setDecidedBy(decidedBy);
     appeal.setDecidedAt(now);
     Appeal saved = appealRepository.saveAndFlush(appeal);
 
-    if ("accepted".equals(status) && !wasAlreadyAccepted) {
-      int labId = appeal.getLab().getId();
-      int submissionId = appeal.getSubmission().getId();
-      String constraintId = appeal.getConstraintId();
-
-      int deductionTenths =
-          labConstraintRepository
-              .findById(LabConstraintId.builder().labId(labId).constraintId(constraintId).build())
-              .map(LabConstraint::getDeductionTenths)
-              .orElse(0);
-
-      Optional<ReviewItem> reviewItemOpt =
-          reviewItemRepository.findById(
-              ReviewItemId.builder().submissionId(submissionId).constraintId(constraintId).build());
-      if (reviewItemOpt.isPresent()) {
-        ReviewItem reviewItem = reviewItemOpt.get();
-        reviewItem.setDecision("pass");
-        reviewItem.setDecidedBy(taUser.getEmail());
-        reviewItem.setDecidedAt(now);
-        reviewItemRepository.saveAndFlush(reviewItem);
-      }
-
-      Optional<PublishedMark> publishedMarkOpt =
-          publishedMarkRepository.findById(
-              PublishedMarkId.builder().labId(labId).submissionId(submissionId).build());
-      if (publishedMarkOpt.isPresent() && deductionTenths > 0) {
-        PublishedMark mark = publishedMarkOpt.get();
-        mark.setScoreTenths(Math.min(100, mark.getScoreTenths() + deductionTenths));
-        publishedMarkRepository.saveAndFlush(mark);
-      }
-    }
+    appealDecisionRepository.saveAndFlush(
+        AppealDecision.builder()
+            .appeal(saved)
+            .status(status)
+            .reason(decisionReason)
+            .decidedBy(decidedBy)
+            .decidedAt(now)
+            .scoreBeforeTenths(scoreBefore)
+            .scoreAfterTenths(scoreAfter)
+            .build());
 
     return toResponse(saved);
+  }
+
+  /** Accepting removes the deduction; rejecting an accepted appeal puts it back. */
+  private void updateDeduction(Appeal appeal, String status, String taEmail, OffsetDateTime now) {
+    boolean accept = "accepted".equals(status);
+    if (!accept && !"accepted".equals(appeal.getStatus())) {
+      return;
+    }
+    ReviewItem item =
+        reviewItemRepository
+            .findById(
+                ReviewItemId.builder()
+                    .submissionId(appeal.getSubmission().getId())
+                    .constraintId(appeal.getConstraintId())
+                    .build())
+            .orElseThrow(() -> new ProblemException(ProblemKind.CONFLICT));
+    item.setDecision(accept ? "pass" : "violation");
+    item.setDecidedBy(taEmail);
+    item.setDecidedAt(now);
+    reviewItemRepository.saveAndFlush(item);
+  }
+
+  /**
+   * Recomputes the mark from the remaining deductions (FAQ-11) instead of adding points back, so
+   * repeated or reversed decisions and marks floored at 0 always end at the right value.
+   */
+  private int calculateMark(int labId, Submission submission) {
+    int totalDeduction = 0;
+    for (ReviewItem item : reviewItemRepository.findByIdSubmissionId(submission.getId())) {
+      if ("violation".equals(item.getDecision())) {
+        totalDeduction +=
+            labConstraintRepository
+                .findById(
+                    LabConstraintId.builder()
+                        .labId(labId)
+                        .constraintId(item.getId().getConstraintId())
+                        .build())
+                .map(LabConstraint::getDeductionTenths)
+                .orElse(0);
+      }
+    }
+    return Math.max(0, submission.getScoreTenths() - totalDeduction);
+  }
+
+  private Instant publishedAt(Publication publication) {
+    try {
+      return Instant.parse(
+          objectMapper.readValue(publication.getReceipt(), PublicationReceipt.class).publishedAt());
+    } catch (JsonProcessingException | DateTimeParseException e) {
+      throw new ProblemException(ProblemKind.INTERNAL);
+    }
   }
 
   private AppealResponse toResponse(Appeal appeal) {
@@ -247,6 +333,21 @@ public class AppealServiceImpl implements AppealService {
         appeal.getDecisionReason(),
         decidedBy,
         decidedAt,
-        createdAt);
+        createdAt,
+        loadHistory(appeal.getId()));
+  }
+
+  private List<AppealDecisionItem> loadHistory(long appealId) {
+    return appealDecisionRepository.findByAppealIdOrderByIdAsc(appealId).stream()
+        .map(
+            decision ->
+                new AppealDecisionItem(
+                    decision.getStatus(),
+                    decision.getReason(),
+                    decision.getDecidedBy().getEmail(),
+                    decision.getDecidedAt().toInstant().toString(),
+                    decision.getScoreBeforeTenths(),
+                    decision.getScoreAfterTenths()))
+        .toList();
   }
 }

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { EvidenceLine } from '@/types/review'
 import { cn } from '@/lib/utils'
 
-export function CppCodeViewer({ sourceCode, strippedCode, evidence }: { sourceCode: string; strippedCode: string; evidence: EvidenceLine[] }) {
+export function CppCodeViewer({ sourceCode, strippedCode, evidence, onToggleLine }: { sourceCode: string; strippedCode: string; evidence: EvidenceLine[]; onToggleLine?: (line: number) => void }) {
   const [stripped, setStripped] = useState(false)
   const lines = (stripped ? strippedCode : sourceCode).split('\n')
   const evidenceLines = new Set(evidence.map((item) => item.line))
@@ -22,7 +22,9 @@ export function CppCodeViewer({ sourceCode, strippedCode, evidence }: { sourceCo
           const active = evidenceLines.has(lineNumber)
           return (
             <div key={lineNumber} id={`line-${lineNumber}`} className={cn('grid grid-cols-[48px_1fr] px-3', active && 'bg-amber-400/15 text-amber-100')}>
-              <span className={cn('select-none border-r border-slate-700 pr-3 text-right text-slate-600', active && 'text-amber-400')}>{lineNumber}</span>
+              {onToggleLine
+                ? <button type="button" aria-pressed={active} aria-label={`Toggle line ${lineNumber} as evidence`} onClick={() => onToggleLine(lineNumber)} className={cn('select-none border-r border-slate-700 pr-3 text-right text-slate-600 hover:text-amber-300', active && 'text-amber-400')}>{lineNumber}</button>
+                : <span className={cn('select-none border-r border-slate-700 pr-3 text-right text-slate-600', active && 'text-amber-400')}>{lineNumber}</span>}
               <code className="whitespace-pre pl-4">{line || ' '}</code>
             </div>
           )

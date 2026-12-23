@@ -11,6 +11,7 @@ import type { LabDetail } from '@/types/lab'
 import type { JudgeStatusSseEvent, SubmissionDetail, SubmissionSummary } from '@/types/submission'
 import type { AppealItem } from '@/types/appeal'
 import type { ProblemDetail } from '@/types/problem'
+import { AppealHistory } from '@/components/common/AppealHistory'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { Modal } from '@/components/common/Modal'
 import { ProblemBanner } from '@/components/common/ProblemBanner'
@@ -27,6 +28,10 @@ void mergeSort(vector<int>& a, int left, int right) {
 int main() {
   return 0;
 }`
+
+const APPEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+const isAppealWindowOpen = (publishedAt: string | null): boolean =>
+  publishedAt === null || Date.now() <= Date.parse(publishedAt) + APPEAL_WINDOW_MS
 
 const isPendingStatus = (status?: string | null): boolean => status === 'queued' || status === 'running'
 
@@ -239,10 +244,12 @@ export function StudentLabDetailPage() {
           {lab.isPublished && submissionDetail && submissionDetail.publishedScoreTenths !== null ? <section className="surface-card border-emerald-200"><p className="eyebrow text-emerald-600">Official mark</p><div className="mt-3 flex items-end justify-between"><p className="text-3xl font-semibold text-emerald-600">{formatScoreTenths(submissionDetail.publishedScoreTenths)}</p><span className="text-xs text-slate-400">Raw: {formatScoreTenths(submissionDetail.scoreTenths)}</span></div>
             {submissionDetail.publishedDeductions && submissionDetail.publishedDeductions.length > 0 ? <div className="mt-4 space-y-2">{submissionDetail.publishedDeductions.map((deduction) => {
               const existingAppeal = appeals.find((item) => item.constraintId === deduction.constraintId && item.submissionId === submissionDetail.id)
-              return <div key={deduction.constraintId} className="rounded-xl bg-slate-50 p-3"><div className="flex items-start justify-between gap-3"><div><strong className="text-xs text-slate-800">{deduction.constraintId} · {deduction.description}</strong><p className="mt-1 text-[10px] text-rose-500">-{(deduction.deductionTenths / 10).toFixed(1)} pts</p></div>{existingAppeal ? <StatusBadge value={existingAppeal.status} label={`Appeal ${existingAppeal.status}`} /> : <button onClick={() => setAppealTarget(deduction)} className="secondary-button shrink-0"><MessageSquareText className="size-3.5" /> Appeal</button>}</div></div>
+              return <div key={deduction.constraintId} className="rounded-xl bg-slate-50 p-3"><div className="flex items-start justify-between gap-3"><div><strong className="text-xs text-slate-800">{deduction.constraintId} · {deduction.description}</strong><p className="mt-1 text-[10px] text-rose-500">-{(deduction.deductionTenths / 10).toFixed(1)} pts</p></div>{existingAppeal ? <StatusBadge value={existingAppeal.status} label={`Appeal ${existingAppeal.status}`} /> : !isAppealWindowOpen(lab.publishedAt) ? <span className="shrink-0 text-[10px] text-slate-400">Appeal window closed</span> : <button onClick={() => setAppealTarget(deduction)} className="secondary-button shrink-0"><MessageSquareText className="size-3.5" /> Appeal</button>}</div>
+                <p className="mt-2 text-xs text-slate-600"><strong>Reason:</strong> {deduction.reason}</p>
+                {deduction.evidence.length > 0 && <div className="mt-2 space-y-1">{deduction.evidence.map((line) => <p key={line.line} className="overflow-x-auto whitespace-pre rounded-lg bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-100"><span className="mr-2 text-amber-400">Line {line.line}</span>{line.text}</p>)}</div>}</div>
             })}</div> : <p className="mt-3 text-xs text-emerald-600">No constraint deductions were applied.</p>}
           </section> : <section className="surface-card flex gap-3"><LockKeyhole className="size-5 text-slate-400" /><div><strong className="text-sm">Marks pending publication</strong><p className="mt-1 text-xs text-slate-400">Constraint verdicts and deductions stay hidden until the TA completes Human Gate.</p></div></section>}
-          {lab.isPublished && <section className="surface-card"><p className="eyebrow">My appeals</p>{appeals.length ? <div className="mt-3 space-y-2">{appeals.map((appeal) => <div key={appeal.id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between"><strong className="text-xs">{appeal.constraintId} · Appeal #{appeal.id}</strong><StatusBadge value={appeal.status} /></div><p className="mt-2 text-xs text-slate-600">{appeal.reason}</p>{appeal.decisionReason && <div className={`mt-2 rounded-lg border p-2.5 text-xs ${appeal.status === 'rejected' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}><strong>{appeal.status === 'rejected' ? 'Rejection reason:' : 'Accepted — mark updated:'}</strong> {appeal.decisionReason}{appeal.decidedBy && <span className="mt-1 block text-[10px] opacity-75">By {appeal.decidedBy}{appeal.decidedAt ? ` · ${formatUtcDate(appeal.decidedAt)}` : ''}</span>}</div>}</div>)}</div> : <p className="mt-3 text-xs text-slate-400">No appeals submitted for this lab.</p>}
+          {lab.isPublished && <section className="surface-card"><p className="eyebrow">My appeals</p>{appeals.length ? <div className="mt-3 space-y-2">{appeals.map((appeal) => <div key={appeal.id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between"><strong className="text-xs">{appeal.constraintId} · Appeal #{appeal.id}</strong><StatusBadge value={appeal.status} /></div><p className="mt-2 text-xs text-slate-600">{appeal.reason}</p>{appeal.decisionReason && <div className={`mt-2 rounded-lg border p-2.5 text-xs ${appeal.status === 'rejected' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}><strong>{appeal.status === 'rejected' ? 'Rejection reason:' : 'Accepted — mark updated:'}</strong> {appeal.decisionReason}{appeal.decidedBy && <span className="mt-1 block text-[10px] opacity-75">By {appeal.decidedBy}{appeal.decidedAt ? ` · ${formatUtcDate(appeal.decidedAt)}` : ''}</span>}</div>}{appeal.history.length > 1 && <AppealHistory history={appeal.history} />}</div>)}</div> : <p className="mt-3 text-xs text-slate-400">No appeals submitted for this lab.</p>}
           </section>}
         </div>
         <div className="space-y-4">
